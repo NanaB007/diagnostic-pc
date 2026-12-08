@@ -1,0 +1,87 @@
+==============================================
+   DIAGNOSTIC PC - CLE USB
+==============================================
+
+UTILISATION
+-----------
+1. Branche la cle sur le PC a verifier (Windows 10 / 11).
+2. Double-clic sur LANCER-DIAGNOSTIC.bat
+3. Clique "Oui" quand Windows demande les droits administrateur.
+4. L'appli s'ouvre et analyse tout le PC (20 a 40 secondes).
+
+L'APPLI
+-------
+Menu a gauche :
+- Vue d'ensemble : CPU, RAM, temperatures et ventilos EN DIRECT
+  + bilan des problemes detectes + liste des composants avec marques
+- Ventilos & temperatures : tous les capteurs en direct (mis a jour
+  toutes les 1,5 s) avec min / max
+- Processeur, Memoire RAM (chaque barrette : marque, type, vitesse),
+  Carte graphique & ecrans, Carte mere & BIOS
+- Stockage : sante SMART, temperature, usure SSD, heures d'utilisation
+- Reseau, Batterie (usure, cycles), Peripheriques (audio, USB,
+  camera, bluetooth, pilotes en erreur)
+- Securite & sante : antivirus, pare-feu, TPM, Secure Boot,
+  plantages / ecrans bleus, mises a jour
+- Logiciels installes et programmes au demarrage
+
+Boutons en bas a gauche :
+- Exporter le rapport : cree un rapport HTML dans Rapports\
+- Relancer l'analyse
+- Test complet de la RAM (Windows, redemarre le PC)
+
+VENTILATEURS EN DIRECT
+----------------------
+Au premier lancement, l'appli propose d'installer 2 composants
+gratuits : repondre OUI (internet requis la 1re fois).
+- le module capteurs : garde sur la cle, une seule fois
+- le pilote PawnIO : installe sur chaque PC (l'installateur est
+  garde sur la cle, donc plus besoin d'internet ensuite)
+
+Sur les PC portables HP et Dell, la vitesse est aussi lue
+directement par le BIOS.
+
+Sur certains PC portables, le fabricant ne transmet pas du tout
+la vitesse du ventilateur a Windows : l'appli l'indique, et les
+temperatures permettent quand meme de verifier le refroidissement.
+
+REPARER LES PILOTES
+-------------------
+Page "Peripheriques" > "Reparer les pilotes" :
+- Ouvrir Windows Update (pilotes optionnels)
+- Lancer la recherche Windows Update (demande confirmation)
+- Reanalyser le materiel (pnputil)
+- Ouvrir le Gestionnaire de peripheriques
+L'appli n'installe jamais de pilote depuis un site inconnu :
+seuls les outils officiels de Windows sont utilises.
+
+HWINFO (PC PORTABLES)
+---------------------
+Si l'appli ne lit pas le ventilateur, elle peut recuperer la vitesse
+via HWiNFO (gratuit) : mets la version portable dans le dossier
+HWiNFO\ de la cle, lance-la en "Sensors-only", et active
+"Report value in Gadget" sur la ligne du ventilateur.
+L'appli affiche alors la vitesse et la courbe toute seule.
+
+COURBE ET CHECKLIST
+-------------------
+- Ventilos & temperatures > "Courbe" : temperatures CPU/GPU, charge
+  et vitesse du ventilateur sur les 5 dernieres minutes.
+  Si le PC ne transmet pas la vitesse du ventilateur, la courbe
+  ne montre que les temperatures et la charge.
+- Page "Checklist" : controles automatiques avec des coches
+  (OK = bon, ! = a surveiller, X = probleme, . = information).
+  Elle se met a jour toutes les 6 secondes.
+
+CONTROLE DES VENTILATEURS
+-------------------------
+Page "Ventilos & temperatures" > "Controle des ventilateurs" :
+- un curseur par ventilateur pour imposer une vitesse (en %)
+- "Auto" rend la main au PC, "Tout remettre en automatique"
+- Securite : tout repasse en automatique quand l'appli se ferme,
+  ou tout seul si le CPU depasse 90 C ou la carte graphique 88 C.
+Marche sur la plupart des PC fixes (avec PawnIO) et certaines
+cartes graphiques. Sur la plupart des PC portables, ce n'est pas
+possible sans reglage specifique au modele.
+
+En cas de probleme : regarde Rapports\erreurs.log

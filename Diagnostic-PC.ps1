@@ -1,0 +1,1380 @@
+﻿#Requires -Version 5.1
+<#
+    DIAGNOSTIC PC - interface graphique portable (clé USB)
+    Lancer via LANCER-DIAGNOSTIC.bat (droits administrateur demandés automatiquement).
+#>
+
+$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference    = 'SilentlyContinue'
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
+
+$Racine  = Split-Path -Parent $MyInvocation.MyCommand.Path
+$DossRap = Join-Path $Racine 'Rapports'
+$DossLHM = Join-Path $Racine 'LibreHardwareMonitor'
+New-Item -ItemType Directory -Force -Path $DossRap, $DossLHM | Out-Null
+$FichierLog = Join-Path $DossRap 'erreurs.log'
+
+$EstAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# =====================================================================
+#  OUTILS
+# =====================================================================
+function Taille([double]$o) {
+    if ($o -ge 1TB) { '{0:N2} To' -f ($o / 1TB) }
+    elseif ($o -ge 1GB) { '{0:N1} Go' -f ($o / 1GB) }
+    elseif ($o -ge 1MB) { '{0:N0} Mo' -f ($o / 1MB) }
+    elseif ($o -gt 0)   { '{0:N0} Ko' -f ($o / 1KB) }
+    else { '-' }
+}
+function OK($t)   { "✔ $t" }
+function Warn($t) { "⚠ $t" }
+function Bad($t)  { "✖ $t" }
+function Pct($p, $texte) { [pscustomobject]@{ __pct = [double]$p; Texte = $texte } }
+function Txt($v) { if ($null -eq $v -or "$v" -eq '') { '-' } else { "$v".Trim() } }
+
+$P_Accueil = '🏠  Vue d''ensemble'
+$P_Live    = '🌀  Ventilos & températures'
+$P_Cpu     = '⚙  Processeur'
+$P_Ram     = '🧠  Mémoire RAM'
+$P_Gpu     = '🎮  Carte graphique & écrans'
+$P_Mb      = '🔌  Carte mère & BIOS'
+$P_Disk    = '💾  Stockage'
+$P_Net     = '🌐  Réseau'
+$P_Bat     = '🔋  Batterie'
+$P_Peri    = '🧩  Périphériques'
+$P_Sec     = '🛡  Sécurité & santé'
+$P_Log     = '📦  Logiciels'
+$P_Check   = '🩺  Checklist'
+$NomsPages = $P_Accueil, $P_Live, $P_Cpu, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Net, $P_Bat, $P_Peri, $P_Sec, $P_Check, $P_Log
+
+$script:Pages   = [ordered]@{}
+$script:Alertes = New-Object System.Collections.ArrayList
+function KVB($page, $titre, $dict) { [void]$script:Pages[$page].Add([pscustomobject]@{ Type = 'kv'; Titre = $titre; Data = $dict }) }
+function TabB($page, $titre, $rows) { [void]$script:Pages[$page].Add([pscustomobject]@{ Type = 'table'; Titre = $titre; Data = @($rows | Where-Object { $_ }) }) }
+function TxtB($page, $titre, $texte) { [void]$script:Pages[$page].Add([pscustomobject]@{ Type = 'txt'; Titre = $titre; Data = $texte }) }
+function Alerte($niveau, $msg) { [void]$script:Alertes.Add([pscustomobject]@{ Niveau = $niveau; Msg = $msg }) }
+# Une ligne de checklist : OK (✔), Warn (⚠), Bad (✖) ou Info (•)
+function Ligne-Etat($nom, $etat, $detail) {
+    $txt = switch ($etat) { 'OK' { "✔ $detail" } 'Warn' { "⚠ $detail" } 'Bad' { "✖ $detail" } default { "• $detail" } }
+    [pscustomobject]@{ 'Contrôle' = $nom; 'Résultat' = $txt }
+}
+# Historique pour la courbe (200 points, environ 5 minutes)
+$script:Hist = New-Object System.Collections.ArrayList
+$script:Canvas = $null
+$script:TickCk = 0
+$script:Refresh = $false
+
+# =====================================================================
+#  ANALYSE COMPLÈTE
+# =====================================================================
+function Scan-Tout {
+    # Si une commande plante (info absente sur ce PC), on note l'erreur et on passe à la suite
+    trap { Add-Content $FichierLog "$(Get-Date) Scan : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    $script:Pages = [ordered]@{}
+    foreach ($p in $NomsPages) { $script:Pages[$p] = New-Object System.Collections.ArrayList }
+    $script:Alertes.Clear()
+
+    # ---------------- Système
+    Statut 'Analyse du système…'
+    $os   = Get-CimInstance Win32_OperatingSystem
+    $cs   = Get-CimInstance Win32_ComputerSystem
+    $bios = Get-CimInstance Win32_BIOS
+    $mb   = Get-CimInstance Win32_BaseBoard
+    $enc  = Get-CimInstance Win32_SystemEnclosure
+    $uptime = (Get-Date) - $os.LastBootUpTime
+    $portable = @($enc.ChassisTypes | Where-Object { $_ -in 8, 9, 10, 11, 14, 30, 31, 32 }).Count -gt 0
+    $script:Portable = $portable
+    $script:InfoPC = "$($cs.Manufacturer) $($cs.Model)"
+
+    # ---------------- CPU
+    Statut 'Analyse du processeur…'
+    $cpus = @(Get-CimInstance Win32_Processor)
+    foreach ($cpu in $cpus) {
+        $marque = switch -Wildcard ($cpu.Manufacturer) { '*Intel*' { 'Intel' } '*AMD*' { 'AMD' } default { $cpu.Manufacturer } }
+        KVB $P_Cpu $cpu.Name.Trim() ([ordered]@{
+            'Marque'            = $marque
+            'Modèle'            = $cpu.Name.Trim()
+            'Cœurs'             = $cpu.NumberOfCores
+            'Threads'           = $cpu.NumberOfLogicalProcessors
+            'Fréquence de base' = '{0:N2} GHz' -f ($cpu.MaxClockSpeed / 1000)
+            'Utilisation'       = Pct $cpu.LoadPercentage "$($cpu.LoadPercentage) %"
+            'Socket'            = Txt $cpu.SocketDesignation
+            'Cache L2'          = Taille ($cpu.L2CacheSize * 1KB)
+            'Cache L3'          = Taille ($cpu.L3CacheSize * 1KB)
+            'Architecture'      = $(switch ($cpu.Architecture) { 9 { 'x64 (64 bits)' } 12 { 'ARM64' } 0 { 'x86 (32 bits)' } default { $cpu.Architecture } })
+            'Virtualisation'    = $(if ($cpu.VirtualizationFirmwareEnabled) { OK 'Activée' } else { 'Désactivée / inconnue' })
+            'Identifiant'       = Txt $cpu.ProcessorId
+        })
+    }
+
+    # ---------------- RAM
+    Statut 'Analyse de la mémoire RAM…'
+    $totalRam = [double]$cs.TotalPhysicalMemory
+    $libreRam = [double]$os.FreePhysicalMemory * 1KB
+    $pctRam   = if ($totalRam) { ($totalRam - $libreRam) / $totalRam * 100 } else { 0 }
+    if ($pctRam -ge 90) { Alerte 'orange' ('RAM utilisée à {0:N0} %.' -f $pctRam) }
+    $typesRam = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+    $barrettes = @(Get-CimInstance Win32_PhysicalMemory)
+    $baie = Get-CimInstance Win32_PhysicalMemoryArray | Select-Object -First 1
+    $typeRam = $typesRam[[int]($barrettes | Select-Object -First 1).SMBIOSMemoryType]
+    $vitRam  = ($barrettes | Select-Object -First 1).ConfiguredClockSpeed
+    KVB $P_Ram 'Résumé' ([ordered]@{
+        'RAM totale'       = Taille $totalRam
+        'Utilisée'         = Pct $pctRam ('{0:N0} % ({1} / {2})' -f $pctRam, (Taille ($totalRam - $libreRam)), (Taille $totalRam))
+        'Type'             = Txt $typeRam
+        'Vitesse'          = $(if ($vitRam) { "$vitRam MT/s" } else { '-' })
+        'Barrettes'        = "$($barrettes.Count) installée(s)"
+        'Emplacements'     = $(if ($baie.MemoryDevices) { "$($baie.MemoryDevices) au total, $([math]::Max(0, $baie.MemoryDevices - $barrettes.Count)) libre(s)" } else { '-' })
+        'Maximum supporté' = $(if ($baie.MaxCapacityEx) { Taille ($baie.MaxCapacityEx * 1KB) } else { '-' })
+    })
+    TabB $P_Ram 'Barrettes installées' ($barrettes | ForEach-Object {
+        [pscustomobject]@{
+            'Emplacement' = Txt $_.DeviceLocator
+            'Capacité'    = Taille $_.Capacity
+            'Type'        = Txt $typesRam[[int]$_.SMBIOSMemoryType]
+            'Vitesse'     = "$($_.ConfiguredClockSpeed) MT/s (max $($_.Speed))"
+            'Marque'      = Txt $_.Manufacturer
+            'Référence'   = Txt $_.PartNumber
+            'N° de série' = Txt $_.SerialNumber
+        }
+    })
+
+    # ---------------- GPU & écrans
+    Statut 'Analyse de la carte graphique et des écrans…'
+    $vram = @{}
+    Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {
+        $p = Get-ItemProperty $_.PSPath
+        if ($p.'HardwareInformation.qwMemorySize') { $vram[$p.DriverDesc] = [uint64]$p.'HardwareInformation.qwMemorySize' }
+    }
+    $gpus = @(Get-CimInstance Win32_VideoController)
+    foreach ($g in $gpus) {
+        $mem = if ($vram[$g.Name]) { $vram[$g.Name] } else { [uint64]$g.AdapterRAM }
+        if ($g.ConfigManagerErrorCode -ne 0) { Alerte 'rouge' "Carte graphique en erreur : $($g.Name)" }
+        KVB $P_Gpu $g.Name ([ordered]@{
+            'Marque'           = Txt $g.AdapterCompatibility
+            'Modèle'           = Txt $g.Name
+            'Mémoire vidéo'    = Taille $mem
+            'Version pilote'   = Txt $g.DriverVersion
+            'Date du pilote'   = $(if ($g.DriverDate) { $g.DriverDate.ToString('dd/MM/yyyy') } else { '-' })
+            'Affichage actuel' = $(if ($g.CurrentHorizontalResolution) { "$($g.CurrentHorizontalResolution) x $($g.CurrentVerticalResolution) à $($g.CurrentRefreshRate) Hz" } else { 'Aucun écran sur cette carte' })
+            'État'             = $(if ($g.Status -eq 'OK') { OK 'Fonctionne' } else { Bad $g.Status })
+        })
+    }
+    $marquesEcran = @{ SAM = 'Samsung'; AUO = 'AU Optronics'; BOE = 'BOE'; LGD = 'LG Display'; GSM = 'LG'; DEL = 'Dell'; ACR = 'Acer'; AOC = 'AOC'; HWP = 'HP'; LEN = 'Lenovo'; CMN = 'Innolux'; SHP = 'Sharp'; IVO = 'InfoVision'; BNQ = 'BenQ'; PHL = 'Philips'; AUS = 'ASUS'; MSI = 'MSI'; VSC = 'ViewSonic'; IVM = 'iiyama'; SNY = 'Sony'; NCP = 'Najing CEC'; CSO = 'CSOT'; HKC = 'HKC'; GBT = 'Gigabyte'; XMI = 'Xiaomi' }
+    $params = @{}
+    Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams | ForEach-Object { $params[$_.InstanceName] = $_ }
+    $ecrans = Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+        $code = (-join ($_.ManufacturerName | Where-Object { $_ } | ForEach-Object { [char]$_ })).Trim()
+        $nom  = (-join ($_.UserFriendlyName | Where-Object { $_ } | ForEach-Object { [char]$_ })).Trim()
+        $pp   = $params[$_.InstanceName]
+        $diag = if ($pp.MaxHorizontalImageSize) { '{0:N1}"' -f ([math]::Sqrt([math]::Pow($pp.MaxHorizontalImageSize, 2) + [math]::Pow($pp.MaxVerticalImageSize, 2)) / 2.54) } else { '-' }
+        [pscustomobject]@{
+            'Marque'   = $(if ($marquesEcran[$code]) { $marquesEcran[$code] } else { $code })
+            'Modèle'   = $(if ($nom) { $nom } else { 'Écran intégré' })
+            'Taille'   = $diag
+            'Fabriqué' = $(if ($_.YearOfManufacture) { "$($_.YearOfManufacture)" } else { '-' })
+        }
+    }
+    TabB $P_Gpu 'Écrans connectés' $ecrans
+
+    # ---------------- Carte mère
+    Statut 'Analyse de la carte mère…'
+    KVB $P_Mb 'Carte mère' ([ordered]@{
+        'Fabricant'  = Txt $mb.Manufacturer
+        'Modèle'     = Txt $mb.Product
+        'Version'    = Txt $mb.Version
+        'N° série'   = Txt $mb.SerialNumber
+    })
+    $secure = Confirm-SecureBootUEFI
+    KVB $P_Mb 'BIOS / UEFI' ([ordered]@{
+        'Fabricant'         = Txt $bios.Manufacturer
+        'Version'           = Txt $bios.SMBIOSBIOSVersion
+        'Date'              = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') } else { '-' })
+        'Mode de démarrage' = $(if ($null -ne $secure) { 'UEFI' } else { 'BIOS (Legacy) / inconnu' })
+        'Secure Boot'       = $(if ($secure) { OK 'Activé' } elseif ($secure -eq $false) { Warn 'Désactivé' } else { '-' })
+    })
+    KVB $P_Mb 'Ordinateur' ([ordered]@{
+        'Fabricant'      = Txt $cs.Manufacturer
+        'Modèle'         = Txt $cs.Model
+        'Type'           = $(if ($portable) { 'PC portable' } else { 'PC fixe' })
+        'N° de série PC' = Txt $bios.SerialNumber
+    })
+
+    # ---------------- Stockage
+    Statut 'Analyse des disques (santé SMART)…'
+    Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus | ForEach-Object {
+        if ($_.PredictFailure) { Alerte 'rouge' 'Un disque annonce une PANNE IMMINENTE (SMART). Sauvegarde tes fichiers !' }
+    }
+    $disquesResume = @()
+    foreach ($d in Get-PhysicalDisk | Sort-Object DeviceId) {
+        $r = $d | Get-StorageReliabilityCounter
+        $sante = switch ($d.HealthStatus) {
+            'Healthy'   { OK 'Bonne' }
+            'Warning'   { Warn 'Attention'; Alerte 'orange' "Disque $($d.FriendlyName) : santé « Attention »." }
+            'Unhealthy' { Bad 'Mauvaise'; Alerte 'rouge' "Disque $($d.FriendlyName) : santé MAUVAISE, sauvegarde tes fichiers !" }
+            default     { Txt $d.HealthStatus }
+        }
+        $temp = '-'
+        if ($r.Temperature) {
+            $temp = "$($r.Temperature) °C"
+            if ($r.Temperature -ge 65) { $temp = Bad $temp; Alerte 'orange' "Disque $($d.FriendlyName) très chaud : $($r.Temperature) °C." }
+            elseif ($r.Temperature -ge 55) { $temp = Warn $temp } else { $temp = OK $temp }
+        }
+        $usure = '-'
+        if ($null -ne $r.Wear) {
+            $usure = Pct $r.Wear "$($r.Wear) % (100 % = fin de vie)"
+            if ($r.Wear -ge 80) { Alerte 'orange' "SSD $($d.FriendlyName) usé à $($r.Wear) %." }
+        }
+        $type = switch ($d.MediaType) { 'SSD' { 'SSD' } 'HDD' { 'Disque dur (HDD)' } default { 'Inconnu' } }
+        if ($d.BusType -eq 'NVMe') { $type = 'SSD NVMe' }
+        $disquesResume += "$(Taille $d.Size) $type"
+        KVB $P_Disk $d.FriendlyName ([ordered]@{
+            'Marque / modèle'    = Txt $d.FriendlyName
+            'Type'               = $type
+            'Interface'          = Txt $d.BusType
+            'Capacité'           = Taille $d.Size
+            'Santé'              = $sante
+            'Température'        = $temp
+            'Usure (SSD)'        = $usure
+            'Heures d''utilisation' = $(if ($r.PowerOnHours) { '{0:N0} h (≈ {1:N0} jours)' -f $r.PowerOnHours, ($r.PowerOnHours / 24) } else { '-' })
+            'Démarrages'         = $(if ($r.StartStopCycleCount) { $r.StartStopCycleCount } else { '-' })
+            'Erreurs de lecture' = $(if ($null -ne $r.ReadErrorsTotal) { $r.ReadErrorsTotal } else { '-' })
+            'Erreurs d''écriture' = $(if ($null -ne $r.WriteErrorsTotal) { $r.WriteErrorsTotal } else { '-' })
+            'Firmware'           = Txt $d.FirmwareVersion
+            'N° de série'        = Txt $d.SerialNumber
+        })
+    }
+    TabB $P_Disk 'Partitions' (Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3 OR DriveType=2' | ForEach-Object {
+        $pct = if ($_.Size) { ($_.Size - $_.FreeSpace) / $_.Size * 100 } else { 0 }
+        if ($_.DriveType -eq 3 -and $pct -ge 90) { Alerte 'orange' ('Le lecteur {0} est plein à {1:N0} %.' -f $_.DeviceID, $pct) }
+        [pscustomobject]@{
+            'Lecteur' = "$($_.DeviceID) $($_.VolumeName)"
+            'Type'    = $(if ($_.DriveType -eq 2) { 'Amovible (USB)' } else { 'Interne' })
+            'Format'  = Txt $_.FileSystem
+            'Taille'  = Taille $_.Size
+            'Libre'   = Taille $_.FreeSpace
+            'Rempli'  = Pct $pct ('{0:N0} %' -f $pct)
+        }
+    })
+
+    # ---------------- Réseau
+    Statut 'Analyse du réseau…'
+    TabB $P_Net 'Cartes réseau' (Get-NetAdapter -Physical | ForEach-Object {
+        [pscustomobject]@{
+            'Nom'     = $_.Name
+            'Modèle'  = $_.InterfaceDescription
+            'État'    = $(if ($_.Status -eq 'Up') { OK 'Connectée' } else { 'Déconnectée' })
+            'Vitesse' = $(if ($_.Status -eq 'Up') { $_.LinkSpeed } else { '-' })
+            'MAC'     = $_.MacAddress
+        }
+    })
+    $conf = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1
+    $wifi = netsh wlan show interfaces 2>$null
+    $ssid = ($wifi | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1) -replace '^\s*SSID\s*:\s*', ''
+    $signal = ($wifi | Where-Object { $_ -match '^\s*Signal\s*:' } | Select-Object -First 1) -replace '^\s*Signal\s*:\s*', ''
+    KVB $P_Net 'Connexion active' ([ordered]@{
+        'Connecté à internet' = $(if ($conf) { OK 'Oui' } else { Warn 'Non' })
+        'Carte utilisée'      = Txt $conf.InterfaceAlias
+        'Adresse IP'          = Txt ($conf.IPv4Address | Select-Object -First 1).IPAddress
+        'Passerelle (box)'    = Txt ($conf.IPv4DefaultGateway | Select-Object -First 1).NextHop
+        'DNS'                 = Txt (($conf.DNSServer | Where-Object { $_.AddressFamily -eq 2 }).ServerAddresses -join ', ')
+        'Wi-Fi (réseau)'      = Txt $ssid
+        'Signal Wi-Fi'        = $(if ($signal) { Pct ($signal -replace '[^\d]', '') $signal } else { '-' })
+    })
+
+    # ---------------- Batterie
+    Statut 'Analyse de la batterie…'
+    $bat = Get-CimInstance Win32_Battery | Select-Object -First 1
+    if ($bat) {
+        $design = (Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData | Select-Object -First 1).DesignedCapacity
+        $plein  = (Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity | Select-Object -First 1).FullChargedCapacity
+        $cycles = (Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount | Select-Object -First 1).CycleCount
+        $sante = '-'
+        if ($design -and $plein) {
+            $p = [math]::Min(100, $plein / $design * 100)
+            $sante = Pct $p ('{0:N0} % de la capacité d''origine' -f $p)
+            if ($p -lt 60) { Alerte 'orange' ('Batterie usée : {0:N0} % de sa capacité d''origine.' -f $p) }
+        }
+        KVB $P_Bat 'Batterie' ([ordered]@{
+            'Charge actuelle'      = Pct $bat.EstimatedChargeRemaining "$($bat.EstimatedChargeRemaining) %"
+            'État'                 = $(switch ($bat.BatteryStatus) { 1 { 'Sur batterie' } 2 { 'Branché au secteur' } 3 { 'Chargée' } 6 { 'En charge' } default { 'Branché / inconnu' } })
+            'Santé (usure)'        = $sante
+            'Capacité d''origine'  = $(if ($design) { '{0:N0} mWh' -f $design } else { '-' })
+            'Capacité actuelle'    = $(if ($plein) { '{0:N0} mWh' -f $plein } else { '-' })
+            'Cycles de charge'     = $(if ($cycles) { $cycles } else { '-' })
+            'Modèle'               = Txt $bat.Name
+        })
+    } else {
+        TxtB $P_Bat 'Batterie' 'Aucune batterie détectée (PC fixe).'
+    }
+
+    # ---------------- Périphériques
+    Statut 'Analyse des périphériques…'
+    $pnp = @(Get-CimInstance Win32_PnPEntity)
+    $pbs = $pnp | Where-Object { $_.ConfigManagerErrorCode -ne 0 -and $_.ConfigManagerErrorCode -ne 45 } | ForEach-Object {
+        [pscustomobject]@{ 'Périphérique' = Txt $_.Name; 'Problème' = Bad "Code $($_.ConfigManagerErrorCode)"; 'Catégorie' = Txt $_.PNPClass }
+    }
+    if (@($pbs).Count) { Alerte 'orange' "$(@($pbs).Count) périphérique(s) avec un problème de pilote (voir Périphériques)." }
+    if (@($pbs).Count) { TabB $P_Peri 'Périphériques en erreur' $pbs } else { TxtB $P_Peri 'Périphériques en erreur' (OK 'Aucun problème de pilote.') }
+    TabB $P_Peri 'Audio' (Get-CimInstance Win32_SoundDevice | ForEach-Object { [pscustomobject]@{ 'Appareil' = $_.Name; 'Marque' = Txt $_.Manufacturer; 'État' = $(if ($_.Status -eq 'OK') { OK 'OK' } else { Warn $_.Status }) } })
+    $saisie = @(Get-CimInstance Win32_Keyboard | ForEach-Object { [pscustomobject]@{ 'Type' = 'Clavier'; 'Appareil' = $_.Name; 'Détail' = Txt $_.Description } }) +
+              @(Get-CimInstance Win32_PointingDevice | ForEach-Object { [pscustomobject]@{ 'Type' = 'Souris / pavé tactile'; 'Appareil' = $_.Name; 'Détail' = Txt $_.Manufacturer } })
+    TabB $P_Peri 'Clavier et souris' $saisie
+    $cam = $pnp | Where-Object { $_.PNPClass -in 'Camera', 'Image' -and $_.Present } | ForEach-Object { [pscustomobject]@{ 'Caméra' = $_.Name; 'Marque' = Txt $_.Manufacturer } }
+    TabB $P_Peri 'Caméras' $cam
+    $bt = $pnp | Where-Object { $_.PNPClass -eq 'Bluetooth' -and $_.Present -and $_.Name -notmatch 'Enumerator|RFCOMM|LE Generic|Service|Protocol|Transport|Microsoft' } | ForEach-Object { [pscustomobject]@{ 'Bluetooth' = $_.Name } }
+    TabB $P_Peri 'Bluetooth' $bt
+    $usb = $pnp | Where-Object { $_.PNPDeviceID -like 'USB\VID*' -and $_.Present -and $_.Name -notmatch 'Composite|Root Hub|Concentrateur' } |
+        Sort-Object Name -Unique | ForEach-Object { [pscustomobject]@{ 'Appareil USB' = $_.Name; 'Catégorie' = Txt $_.PNPClass; 'Marque' = Txt $_.Manufacturer } }
+    TabB $P_Peri 'Appareils USB branchés' $usb
+
+    # ---------------- Sécurité & santé
+    Statut 'Analyse de la sécurité et des plantages…'
+    $lic = Get-CimInstance SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL AND Name LIKE 'Windows%'" | Select-Object -First 1
+    $activ = '-'
+    if ($lic) { if ($lic.LicenseStatus -eq 1) { $activ = OK 'Activé' } else { $activ = Bad 'Non activé'; Alerte 'orange' 'Windows n''est pas activé.' } }
+    $av = @(Get-CimInstance -Namespace root\SecurityCenter2 -ClassName AntiVirusProduct)
+    $fw = @(Get-NetFirewallProfile | Where-Object { $_.Enabled })
+    $tpm = Get-Tpm
+    $tpmVer = (Get-CimInstance -Namespace root\cimv2\security\microsofttpm -ClassName Win32_Tpm).SpecVersion
+    $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive
+    if (-not $av.Count) { Alerte 'rouge' 'Aucun antivirus détecté.' }
+    KVB $P_Sec 'Sécurité' ([ordered]@{
+        'Windows'          = "$($os.Caption) ($($os.OSArchitecture)) - build $($os.BuildNumber)"
+        'Activation'       = $activ
+        'Antivirus'        = $(if ($av.Count) { OK (($av.displayName | Select-Object -Unique) -join ', ') } else { Bad 'Aucun' })
+        'Pare-feu'         = $(if ($fw.Count -eq 3) { OK 'Activé' } elseif ($fw.Count) { Warn "Partiel ($($fw.Count)/3 profils)" } else { Bad 'Désactivé' })
+        'Puce TPM'         = $(if ($tpm.TpmPresent) { OK ("Présente" + $(if ($tpmVer) { " (v$(($tpmVer -split ',')[0].Trim()))" })) } else { Warn 'Absente / désactivée' })
+        'Secure Boot'      = $(if ($secure) { OK 'Activé' } elseif ($secure -eq $false) { Warn 'Désactivé' } else { '-' })
+        'BitLocker (C:)'   = $(if ($bl.ProtectionStatus -eq 'On') { OK 'Disque chiffré' } elseif ($bl) { 'Non chiffré' } else { '-' })
+    })
+    $depuis7  = (Get-Date).AddDays(-7)
+    $depuis30 = (Get-Date).AddDays(-30)
+    $erreurs  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = $depuis7 } -MaxEvents 1000)
+    $crashs   = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $depuis30; Id = 41, 6008, 1001 } |
+                  Where-Object { $_.Id -in 41, 6008 -or $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' })
+    if ($crashs.Count -ge 3) { Alerte 'orange' "$($crashs.Count) arrêts brutaux / écrans bleus sur les 30 derniers jours." }
+    $derniereMaj = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
+    if ($derniereMaj -and $derniereMaj.InstalledOn -lt (Get-Date).AddDays(-60)) { Alerte 'orange' 'Aucune mise à jour Windows depuis plus de 2 mois.' }
+    KVB $P_Sec 'Santé de Windows' ([ordered]@{
+        'Allumé depuis'                 = '{0} j {1} h {2} min' -f $uptime.Days, $uptime.Hours, $uptime.Minutes
+        'Installé le'                   = $os.InstallDate.ToString('dd/MM/yyyy')
+        'Dernière mise à jour'          = $(if ($derniereMaj) { $derniereMaj.InstalledOn.ToString('dd/MM/yyyy') + " ($($derniereMaj.HotFixID))" } else { '-' })
+        'Plantages / écrans bleus (30 j)' = $(if ($crashs.Count -ge 3) { Warn $crashs.Count } elseif ($crashs.Count) { $crashs.Count } else { OK '0' })
+        'Erreurs système (7 j)'         = $erreurs.Count
+    })
+    $sat = Get-CimInstance Win32_WinSAT
+    if ($sat -and $sat.CPUScore -gt 0) {
+        KVB $P_Sec 'Score de performance Windows (sur 9,9)' ([ordered]@{
+            'Processeur'     = Pct ($sat.CPUScore / 9.9 * 100) ('{0:N1}' -f $sat.CPUScore)
+            'Mémoire'        = Pct ($sat.MemoryScore / 9.9 * 100) ('{0:N1}' -f $sat.MemoryScore)
+            'Graphisme'      = Pct ($sat.GraphicsScore / 9.9 * 100) ('{0:N1}' -f $sat.GraphicsScore)
+            'Disque'         = Pct ($sat.DiskScore / 9.9 * 100) ('{0:N1}' -f $sat.DiskScore)
+        })
+    }
+    TabB $P_Sec 'Plantages récents' ($crashs | Select-Object -First 15 | ForEach-Object {
+        [pscustomobject]@{ 'Date' = $_.TimeCreated.ToString('dd/MM/yyyy HH:mm'); 'Type' = $(switch ($_.Id) { 41 { 'Arrêt brutal (coupure ou plantage)' } 6008 { 'Arrêt inattendu' } default { 'Écran bleu (BSOD)' } }) }
+    })
+    TabB $P_Sec 'Erreurs les plus fréquentes (7 jours)' ($erreurs | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 10 | ForEach-Object {
+        [pscustomobject]@{ 'Source' = $_.Name; 'Nombre' = $_.Count; 'Dernier message' = ((($_.Group | Select-Object -First 1).Message -split "`n")[0]) }
+    })
+
+    # ---------------- Logiciels
+    Statut 'Liste des logiciels installés…'
+    $logiciels = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -and -not $_.SystemComponent } | Sort-Object DisplayName -Unique)
+    $demarrage = @(Get-CimInstance Win32_StartupCommand)
+    TxtB $P_Log 'Résumé' "$($logiciels.Count) logiciels installés · $($demarrage.Count) programmes lancés au démarrage de Windows"
+    TabB $P_Log 'Programmes au démarrage' ($demarrage | ForEach-Object { [pscustomobject]@{ 'Programme' = $_.Name; 'Commande' = $_.Command } })
+    TabB $P_Log 'Logiciels installés' ($logiciels | ForEach-Object { [pscustomobject]@{ 'Logiciel' = $_.DisplayName; 'Version' = Txt $_.DisplayVersion; 'Éditeur' = Txt $_.Publisher } })
+
+    # ---------------- Checklist automatique (coches)
+    $dBad   = @(Get-PhysicalDisk | Where-Object { $_.HealthStatus -ne 'Healthy' })
+    $smartA = @($script:Alertes | Where-Object { $_.Msg -match 'SMART|PANNE' })
+    $cLib   = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"
+    $freePct = if ($cLib.Size) { $cLib.FreeSpace / $cLib.Size * 100 } else { 0 }
+    $checks = @(
+        Ligne-Etat 'Windows activé' $(if (-not $lic) {'Info'} elseif ($lic.LicenseStatus -eq 1) {'OK'} else {'Bad'}) $(if (-not $lic) {'Impossible à vérifier'} elseif ($lic.LicenseStatus -eq 1) {'Oui'} else {'Non'})
+        Ligne-Etat 'Antivirus' $(if ($av.Count) {'OK'} else {'Bad'}) $(if ($av.Count) {(($av.displayName | Select-Object -Unique) -join ', ')} else {'Aucun détecté'})
+        Ligne-Etat 'Pare-feu' $(if ($fw.Count -eq 3) {'OK'} elseif ($fw.Count) {'Warn'} else {'Bad'}) "$($fw.Count)/3 profils actifs"
+        Ligne-Etat 'Santé des disques' $(if (-not $dBad.Count) {'OK'} elseif (@($dBad | Where-Object { $_.HealthStatus -eq 'Unhealthy' }).Count) {'Bad'} else {'Warn'}) $(if (-not $dBad.Count) {'Bonne sur tous les disques'} else {"$($dBad.Count) disque(s) à surveiller"})
+        Ligne-Etat 'Prédiction de panne (SMART)' $(if ($smartA.Count) {'Bad'} else {'OK'}) $(if ($smartA.Count) {'Panne annoncée, sauvegarde tes fichiers'} else {'Aucune panne annoncée'})
+        Ligne-Etat 'Mémoire RAM' $(if ($pctRam -ge 90) {'Warn'} else {'OK'}) ('{0:N0} % utilisée' -f $pctRam)
+        Ligne-Etat 'Espace libre (Windows)' $(if ($freePct -lt 10) {'Bad'} elseif ($freePct -lt 20) {'Warn'} else {'OK'}) ('{0:N0} % libre sur {1}' -f $freePct, $env:SystemDrive)
+        Ligne-Etat 'Pilotes' $(if (@($pbs).Count) {'Warn'} else {'OK'}) $(if (@($pbs).Count) {"$(@($pbs).Count) en erreur"} else {'Aucun problème'})
+        Ligne-Etat 'Plantages (30 jours)' $(if ($crashs.Count -ge 3) {'Warn'} elseif ($crashs.Count) {'Info'} else {'OK'}) "$($crashs.Count) relevé(s)"
+        Ligne-Etat 'Mises à jour Windows' $(if ($derniereMaj -and $derniereMaj.InstalledOn -ge (Get-Date).AddDays(-60)) {'OK'} else {'Warn'}) $(if ($derniereMaj) {'Dernière le ' + $derniereMaj.InstalledOn.ToString('dd/MM/yyyy')} else {'Inconnue'})
+        Ligne-Etat 'Wi-Fi / réseau' $(if (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }) {'OK'} else {'Warn'}) $(if (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }) {'Connecté à internet'} else {'Pas de connexion détectée'})
+    )
+    if (Get-CimInstance Win32_Battery) {
+        $batA = @($script:Alertes | Where-Object { $_.Msg -match 'Batterie usée' })
+        $checks += Ligne-Etat 'Batterie' $(if ($batA.Count) {'Warn'} else {'OK'}) $(if ($batA.Count) {'Usée, voir la page Batterie'} else {'État correct'})
+    }
+    TabB $P_Check 'Contrôles automatiques' $checks
+
+    # ---------------- Vue d'ensemble
+    KVB $P_Accueil 'Ce PC' ([ordered]@{
+        'Nom'           = $env:COMPUTERNAME
+        'Marque / modèle' = "$($cs.Manufacturer) $($cs.Model)"
+        'Type'          = $(if ($portable) { 'PC portable' } else { 'PC fixe' })
+        'Windows'       = "$($os.Caption) - $activ"
+        'Allumé depuis' = '{0} j {1} h {2} min' -f $uptime.Days, $uptime.Hours, $uptime.Minutes
+    })
+    KVB $P_Accueil 'Composants' ([ordered]@{
+        'Processeur'       = ($cpus | ForEach-Object { "$($_.Name.Trim()) ($($_.NumberOfCores) cœurs / $($_.NumberOfLogicalProcessors) threads)" }) -join ' + '
+        'Mémoire RAM'      = "$(Taille $totalRam) $typeRam$(if ($vitRam) { " à $vitRam MT/s" }) ($($barrettes.Count) barrette(s))"
+        'Carte graphique'  = ($gpus | ForEach-Object { "$($_.Name)$(if ($vram[$_.Name]) { " ($(Taille $vram[$_.Name]))" })" }) -join ' + '
+        'Stockage'         = $disquesResume -join ' + '
+        'Carte mère'       = "$($mb.Manufacturer) $($mb.Product)"
+        'Écran(s)'         = (@($ecrans) | ForEach-Object { "$($_.Marque) $($_.Modèle) $($_.Taille)" }) -join ' + '
+        'Batterie'         = $(if ($bat) { 'Oui' } else { 'Non' })
+    })
+}
+
+# =====================================================================
+#  CAPTEURS EN DIRECT (LibreHardwareMonitor)
+# =====================================================================
+$script:PC = $null
+$script:Capt = New-Object System.Collections.ArrayList
+$script:ErreurLHM = ''
+
+function Trouver-LibLHM { Get-ChildItem $DossLHM -Recurse -Filter 'LibreHardwareMonitorLib.dll' | Select-Object -First 1 }
+
+# ---------- Pilote PawnIO (accès aux puces de la carte mère : ventilateurs, température CPU)
+function PawnIO-Installe {
+    $reg = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -like 'PawnIO*' }
+    [bool]$reg -or [bool](Get-Service -Name 'PawnIO')
+}
+function Installer-PawnIO {
+    Statut 'Installation du pilote PawnIO (accès aux ventilateurs)…'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    # L'installateur est gardé sur la clé : les PC suivants n'ont pas besoin d'internet
+    $exe = Join-Path $DossLHM 'PawnIO_setup.exe'
+    if (-not (Test-Path $exe)) {
+        try { Invoke-WebRequest 'https://github.com/namazso/PawnIO.Setup/releases/latest/download/PawnIO_setup.exe' -OutFile $exe -UseBasicParsing -ErrorAction Stop }
+        catch { Remove-Item $exe -Force }
+    }
+    if (Test-Path $exe) {
+        Unblock-File $exe
+        Start-Process $exe -ArgumentList '-install', '-silent' -Wait
+    } elseif (Get-Command winget) {
+        Start-Process 'winget' -ArgumentList 'install -e --id namazso.PawnIO --silent --accept-package-agreements --accept-source-agreements' -Wait -WindowStyle Hidden
+    }
+    if (-not (PawnIO-Installe)) { throw 'Le pilote PawnIO n''a pas pu être installé (pas d''internet ?).' }
+}
+
+# ---------- Autres sources de vitesse ventilateur (BIOS des PC portables HP / Dell)
+$script:FansWmi = @{}
+$script:PollWmi = $false
+function Lire-FansWmi {
+    $res = @()
+    foreach ($f in Get-CimInstance -Namespace root\HP\InstrumentedBIOS -ClassName HP_BIOSNumericSensor | Where-Object { $_.Name -match 'Fan|Ventil' -or $_.SensorType -eq 5 }) {
+        $res += [pscustomobject]@{ Src = 'BIOS HP'; Nom = $f.Name; Val = [double]$f.CurrentReading }
+    }
+    foreach ($f in Get-CimInstance -Namespace root\dcim\sysman -ClassName DCIM_NumericSensor | Where-Object { $_.SensorType -eq 5 }) {
+        $res += [pscustomobject]@{ Src = 'BIOS Dell'; Nom = $f.ElementName; Val = [double]$f.CurrentReading }
+    }
+    foreach ($r in $res) {
+        $id = "$($r.Src)/$($r.Nom)"
+        if (-not $script:FansWmi.ContainsKey($id)) {
+            $script:FansWmi[$id] = [pscustomobject]@{ Hw = $r.Src; HwType = 'Wmi'
+                S = [pscustomobject]@{ Name = $r.Nom; Identifier = $id; Value = $r.Val; Min = $r.Val; Max = $r.Val; SensorType = 'Fan' } }
+        } else {
+            $s = $script:FansWmi[$id].S; $s.Value = $r.Val
+            if ($r.Val -lt $s.Min) { $s.Min = $r.Val }; if ($r.Val -gt $s.Max) { $s.Max = $r.Val }
+        }
+    }
+}
+
+# ---------- Ventilateurs lus par HWiNFO (option « Reporting to Gadget », même méthode que l'extension HWiNFO de FanControl)
+function Lire-FansHWiNFO {
+    $cle = Get-Item 'HKLM:\SOFTWARE\HWiNFO64\VSB'
+    if (-not $cle) { $cle = Get-Item 'HKLM:\SOFTWARE\HWiNFO32\VSB' }
+    if (-not $cle) { return 0 }
+    $nb = 0
+    foreach ($nomVal in $cle.GetValueNames() | Where-Object { $_ -match '^Sensor(\d+)$' }) {
+        $i = $nomVal -replace '^Sensor', ''
+        $aff = [string]$cle.GetValue("Value$i")
+        $unite = (($aff -split ' ') | Select-Object -Skip 1 -First 1)
+        if ("$unite".ToUpper() -ne 'RPM') { continue }
+        $raw = [string]$cle.GetValue("ValueRaw$i")
+        $v = 0.0
+        if (-not [double]::TryParse($raw, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) {
+            if (-not [double]::TryParse(($raw -replace ',', '.'), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { continue }
+        }
+        $src = "HWiNFO - $($cle.GetValue("Sensor$i"))"
+        $nom = [string]$cle.GetValue("Label$i")
+        $id = "$src/$nom"
+        if (-not $script:FansWmi.ContainsKey($id)) {
+            $script:FansWmi[$id] = [pscustomobject]@{ Hw = $src; HwType = 'HWiNFO'
+                S = [pscustomobject]@{ Name = $nom; Identifier = $id; Value = $v; Min = $v; Max = $v; SensorType = 'Fan' } }
+        } else {
+            $s = $script:FansWmi[$id].S; $s.Value = $v
+            if ($v -lt $s.Min) { $s.Min = $v }; if ($v -gt $s.Max) { $s.Max = $v }
+        }
+        $nb++
+    }
+    $nb
+}
+
+# ---------- Contrôle manuel des ventilateurs (même moteur que FanControl : LibreHardwareMonitor)
+$script:ControlesManuels = @{}
+$script:MsgSecurite = ''
+function Restaurer-Ventilos {
+    foreach ($k in @($script:ControlesManuels.Keys)) {
+        try { $script:ControlesManuels[$k].SetDefault() } catch { }
+    }
+    $script:ControlesManuels.Clear()
+}
+function Regler-Ventilo($tag, [double]$valeur) {
+    try {
+        $tag.Ctrl.SetSoftware([float]$valeur)
+        $script:ControlesManuels[$tag.Id] = $tag.Ctrl
+        $tag.Lbl.Text = '{0:N0} % (manuel)' -f $valeur
+        $tag.Lbl.Foreground = $(if ($valeur -lt 30) { $C.orange } else { $C.acc })
+    } catch {
+        $tag.Lbl.Text = 'refusé par le matériel'
+        $tag.Lbl.Foreground = $C.rouge
+    }
+}
+# Sécurité : si ça chauffe trop pendant un réglage manuel, tout repasse en automatique
+function Verif-Securite {
+    if (-not $script:ControlesManuels.Count) { return }
+    $tc = Temp-Cpu; $tg = Temp-Gpu
+    if (($null -ne $tc -and $tc -ge 90) -or ($null -ne $tg -and $tg -ge 88)) {
+        Restaurer-Ventilos
+        $script:MsgSecurite = "⛔ Sécurité : température trop haute ($(if ($null -ne $tc) { '{0:N0} °C CPU' -f $tc }) $(if ($null -ne $tg) { '{0:N0} °C GPU' -f $tg })). Tous les ventilateurs sont repassés en automatique."
+        Statut $script:MsgSecurite
+        if ($Menu.SelectedItem -eq $P_Live) { Afficher-Page $P_Live }
+    }
+}
+
+# ---------- Tout activer d'un coup (module + pilote)
+function Activer-Capteurs {
+    $relancer = $false
+    if (-not (Trouver-LibLHM)) { Installer-ModuleCapteurs }
+    if (-not (PawnIO-Installe)) {
+        Installer-PawnIO
+        if ($script:PC) { $relancer = $true }   # le module était déjà chargé sans le pilote : il faut redémarrer l'appli
+    }
+    if ($relancer) {
+        Start-Process 'powershell.exe' -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+        $win.Close()
+        return
+    }
+    Statut 'Chargement des capteurs…'
+    Init-Capteurs
+}
+
+function Init-Capteurs {
+    Restaurer-Ventilos
+    if ($script:PC) { try { $script:PC.Close() } catch {}; $script:PC = $null }
+    $lib = Trouver-LibLHM
+    if (-not $lib) { return }
+    try {
+        $global:DiagLibDir = $lib.DirectoryName
+        Get-ChildItem $global:DiagLibDir -File | Unblock-File
+        if (-not $global:DiagResolver) {
+            $global:DiagResolver = [System.ResolveEventHandler] {
+                param($s, $e)
+                $n = (New-Object System.Reflection.AssemblyName($e.Name)).Name
+                $f = Join-Path $global:DiagLibDir "$n.dll"
+                if (Test-Path $f) { return [System.Reflection.Assembly]::LoadFrom($f) }
+                return $null
+            }
+            [AppDomain]::CurrentDomain.add_AssemblyResolve($global:DiagResolver)
+        }
+        [void][System.Reflection.Assembly]::LoadFrom($lib.FullName)
+        $pc = New-Object LibreHardwareMonitor.Hardware.Computer
+        $pc.IsCpuEnabled = $true; $pc.IsGpuEnabled = $true; $pc.IsMemoryEnabled = $true
+        $pc.IsMotherboardEnabled = $true; $pc.IsControllerEnabled = $true
+        # Disques non lus en direct (lecture lente qui ferait saccader l'interface) : leur température est déjà dans « Stockage »
+        $pc.IsStorageEnabled = $false
+        $pc.Open()
+        $script:PC = $pc
+        Lire-Capteurs -Update | Out-Null
+        Start-Sleep -Milliseconds 600
+        Lire-Capteurs -Update | Out-Null
+    } catch {
+        $script:ErreurLHM = $_.Exception.Message
+        Add-Content $FichierLog "$(Get-Date) LHM : $($_.Exception | Out-String)"
+    }
+}
+
+function Lire-Capteurs([switch]$Update) {
+    $l = New-Object System.Collections.ArrayList
+    if ($script:PC) {
+        foreach ($hw in $script:PC.Hardware) {
+            if ($Update) { $hw.Update(); foreach ($sh in $hw.SubHardware) { $sh.Update() } }
+            foreach ($s in $hw.Sensors) { [void]$l.Add([pscustomobject]@{ Hw = $hw.Name; HwType = [string]$hw.HardwareType; S = $s }) }
+            foreach ($sh in $hw.SubHardware) {
+                foreach ($s in $sh.Sensors) { [void]$l.Add([pscustomobject]@{ Hw = $sh.Name; HwType = [string]$sh.HardwareType; S = $s }) }
+            }
+        }
+    }
+    $script:Capt = $l
+    , $l
+}
+
+function Capteurs($type) {
+    $l = @($script:Capt | Where-Object { [string]$_.S.SensorType -eq $type -and $null -ne $_.S.Value })
+    if ($type -eq 'Fan' -and $script:FansWmi.Count) { $l += @($script:FansWmi.Values) }
+    $l
+}
+
+function Temp-Cpu {
+    $t = @(Capteurs 'Temperature' | Where-Object { $_.HwType -eq 'Cpu' })
+    $p = $t | Where-Object { $_.S.Name -match 'Package|Tctl|Tdie|Average' } | Select-Object -First 1
+    if ($p) { return [double]$p.S.Value }
+    if ($t.Count) { return ($t | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum }
+    $null
+}
+function Temp-Gpu {
+    $t = @(Capteurs 'Temperature' | Where-Object { $_.HwType -like 'Gpu*' })
+    $p = $t | Where-Object { $_.S.Name -match 'Core' } | Select-Object -First 1
+    if ($p) { return [double]$p.S.Value }
+    if ($t.Count) { return [double]$t[0].S.Value }
+    $null
+}
+function Charge-Cpu {
+    $c = Capteurs 'Load' | Where-Object { $_.HwType -eq 'Cpu' -and $_.S.Name -match 'Total' } | Select-Object -First 1
+    if ($c) { return [double]$c.S.Value }
+    [double](Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'").PercentProcessorTime
+}
+
+function Format-Capteur($type, $v) {
+    switch ($type) {
+        'Temperature' { '{0:N0} °C' -f $v }
+        'Fan'         { '{0:N0} tr/min' -f $v }
+        'Load'        { '{0:N0} %' -f $v }
+        'Control'     { '{0:N0} %' -f $v }
+        'Level'       { '{0:N0} %' -f $v }
+        'Clock'       { if ($v -ge 1000) { '{0:N2} GHz' -f ($v / 1000) } else { '{0:N0} MHz' -f $v } }
+        'Voltage'     { '{0:N3} V' -f $v }
+        'Power'       { '{0:N1} W' -f $v }
+        'Data'        { '{0:N1} Go' -f $v }
+        'SmallData'   { '{0:N0} Mo' -f $v }
+        default       { '{0:N1}' -f $v }
+    }
+}
+
+function Installer-ModuleCapteurs {
+    Statut 'Téléchargement du module capteurs (LibreHardwareMonitor)…'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $rel = Invoke-RestMethod 'https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest' -Headers @{ 'User-Agent' = 'DiagnosticPC' } -ErrorAction Stop
+    $zips = @($rel.assets | Where-Object { $_.name -like '*.zip' })
+    # Version .NET Framework (compatible PowerShell 5.1) : "LibreHardwareMonitor.zip", pas la version ".NET.10"
+    $asset = $zips | Where-Object { $_.name -eq 'LibreHardwareMonitor.zip' } | Select-Object -First 1
+    if (-not $asset) { $asset = $zips | Where-Object { $_.name -match 'net4' } | Select-Object -First 1 }
+    if (-not $asset) { $asset = $zips | Where-Object { $_.name -notmatch '\.NET\.\d|net[5-9]|net1\d|HardwareMonitorLib' } | Select-Object -First 1 }
+    if (-not $asset) { throw 'Version compatible introuvable sur GitHub.' }
+    $tmp = Join-Path $env:TEMP $asset.name
+    Invoke-WebRequest $asset.browser_download_url -OutFile $tmp -UseBasicParsing -ErrorAction Stop
+    Statut 'Installation du module sur la clé…'
+    Expand-Archive $tmp -DestinationPath $DossLHM -Force -ErrorAction Stop
+    Remove-Item $tmp -Force
+    Get-ChildItem $DossLHM -Recurse -File | Unblock-File
+    Statut "Module capteurs installé ($($rel.tag_name))."
+}
+
+# =====================================================================
+#  INTERFACE (WPF)
+# =====================================================================
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Diagnostic PC" Width="1250" Height="800" MinWidth="950" MinHeight="600"
+        Background="#0F1115" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
+  <Window.Resources>
+    <Style TargetType="ListBoxItem">
+      <Setter Property="Foreground" Value="#C9CFDB"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ListBoxItem">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="14,10" Margin="10,2">
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#1E2430"/></Trigger>
+              <Trigger Property="IsSelected" Value="True"><Setter TargetName="Bd" Property="Background" Value="#25345A"/><Setter Property="Foreground" Value="White"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Act" TargetType="Button">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Margin" Value="0,4"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="#2A3550" CornerRadius="8" Padding="14,9">
+              <ContentPresenter HorizontalAlignment="Left"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="#3A4A70"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Bd" Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="260"/>
+      <ColumnDefinition/>
+    </Grid.ColumnDefinitions>
+    <Border Background="#141821" BorderBrush="#232836" BorderThickness="0,0,1,0">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="22,24,20,18">
+          <TextBlock Text="🔍 Diagnostic PC" Foreground="White" FontSize="21" FontWeight="Bold"/>
+          <TextBlock x:Name="TxtPc" Foreground="#9AA3B2" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Margin="14,8,14,16">
+          <Button x:Name="BtnExport" Style="{StaticResource Act}" Content="📄  Exporter le rapport"/>
+          <Button x:Name="BtnRescan" Style="{StaticResource Act}" Content="🔄  Relancer l'analyse"/>
+          <Button x:Name="BtnRam" Style="{StaticResource Act}" Content="🧪  Test complet de la RAM"/>
+        </StackPanel>
+        <ListBox x:Name="Menu" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+      </DockPanel>
+    </Border>
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <TextBlock x:Name="TxtTitre" Foreground="White" FontSize="26" FontWeight="SemiBold" Margin="32,24,32,16"/>
+      <ScrollViewer x:Name="Zone" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="Contenu" Margin="32,0,32,28"/>
+      </ScrollViewer>
+      <Border Grid.Row="2" Background="#141821" BorderBrush="#232836" BorderThickness="0,1,0,0" Padding="32,8">
+        <TextBlock x:Name="TxtStatut" Foreground="#9AA3B2" FontSize="12"/>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
+'@
+
+$win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $xaml))
+$Menu = $win.FindName('Menu'); $Contenu = $win.FindName('Contenu'); $Zone = $win.FindName('Zone')
+$TxtTitre = $win.FindName('TxtTitre'); $TxtStatut = $win.FindName('TxtStatut'); $TxtPc = $win.FindName('TxtPc')
+$BtnExport = $win.FindName('BtnExport'); $BtnRescan = $win.FindName('BtnRescan'); $BtnRam = $win.FindName('BtnRam')
+
+$Conv = New-Object System.Windows.Media.BrushConverter
+function Br($hex) { $Conv.ConvertFromString($hex) }
+$C = @{ carte = Br '#181B22'; bord = Br '#262B36'; txt = Br '#E6E8EE'; doux = Br '#9AA3B2'; acc = Br '#6EA8FF'
+        vert = Br '#4FD68A'; orange = Br '#FFBE4D'; rouge = Br '#FF6B6B'; fondBarre = Br '#262A33'
+        fvert = Br '#163D2A'; forange = Br '#43330F'; frouge = Br '#4A1717' }
+
+function Statut($t) {
+    $TxtStatut.Text = $t
+    $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background)
+}
+
+function TB($texte, $taille = 14, $coul = $C.txt, $gras = $false) {
+    $t = New-Object Windows.Controls.TextBlock
+    $t.Text = $texte; $t.FontSize = $taille; $t.Foreground = $coul; $t.TextWrapping = 'Wrap'
+    if ($gras) { $t.FontWeight = 'SemiBold' }
+    $t
+}
+function Couleur-Pct($p, [switch]$Inverse) {
+    if ($Inverse) { if ($p -le 20) { return $C.rouge } elseif ($p -le 50) { return $C.orange } else { return $C.vert } }
+    if ($p -ge 90) { $C.rouge } elseif ($p -ge 75) { $C.orange } else { $C.vert }
+}
+function Barre($p, $coul, $largeur = 220) {
+    $b = New-Object Windows.Controls.ProgressBar
+    $b.Minimum = 0; $b.Maximum = 100; $b.Value = [math]::Max(0, [math]::Min(100, $p))
+    $b.Width = $largeur; $b.Height = 10; $b.Background = $C.fondBarre; $b.Foreground = $coul; $b.BorderThickness = 0
+    $b.VerticalAlignment = 'Center'
+    $b
+}
+function Carte($titre) {
+    $b = New-Object Windows.Controls.Border
+    $b.Background = $C.carte; $b.BorderBrush = $C.bord; $b.BorderThickness = 1; $b.CornerRadius = 12
+    $b.Padding = '20,16'; $b.Margin = '0,0,0,14'
+    $sp = New-Object Windows.Controls.StackPanel
+    if ($titre) { $h = TB $titre 15 $C.acc $true; $h.Margin = '0,0,0,10'; [void]$sp.Children.Add($h) }
+    $b.Child = $sp
+    [void]$Contenu.Children.Add($b)
+    $sp
+}
+function Valeur-UI($v) {
+    if ($v -is [psobject] -and $v.PSObject.Properties['__pct']) {
+        $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
+        [void]$sp.Children.Add((Barre $v.__pct (Couleur-Pct $v.__pct)))
+        $t = TB $v.Texte 13 $C.txt; $t.Margin = '10,0,0,0'; $t.VerticalAlignment = 'Center'
+        [void]$sp.Children.Add($t)
+        return $sp
+    }
+    $s = Txt $v
+    $coul = $C.txt
+    if ($s.StartsWith('✔')) { $coul = $C.vert } elseif ($s.StartsWith('⚠')) { $coul = $C.orange } elseif ($s.StartsWith('✖')) { $coul = $C.rouge }
+    TB $s 13.5 $coul
+}
+function Rendu-KV($parent, $dict) {
+    $g = New-Object Windows.Controls.Grid
+    $c1 = New-Object Windows.Controls.ColumnDefinition; $c1.Width = '230'
+    $c2 = New-Object Windows.Controls.ColumnDefinition
+    $g.ColumnDefinitions.Add($c1); $g.ColumnDefinitions.Add($c2)
+    $i = 0
+    foreach ($k in $dict.Keys) {
+        $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
+        $kt = TB $k 13.5 $C.doux; $kt.Margin = '0,5'
+        [Windows.Controls.Grid]::SetRow($kt, $i); [void]$g.Children.Add($kt)
+        $vt = Valeur-UI $dict[$k]; $vt.Margin = '0,5'
+        [Windows.Controls.Grid]::SetRow($vt, $i); [Windows.Controls.Grid]::SetColumn($vt, 1); [void]$g.Children.Add($vt)
+        $i++
+    }
+    [void]$parent.Children.Add($g)
+}
+function Rendu-Table($parent, $rows) {
+    $rows = @($rows)
+    if (-not $rows.Count) { [void]$parent.Children.Add((TB 'Rien de détecté.' 13 $C.doux)); return }
+    $cols = @($rows[0].PSObject.Properties.Name)
+    $g = New-Object Windows.Controls.Grid
+    foreach ($c in $cols) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = '*'; $g.ColumnDefinitions.Add($cd) }
+    $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
+    for ($j = 0; $j -lt $cols.Count; $j++) {
+        $h = TB $cols[$j] 12.5 $C.doux $true; $h.Margin = '0,0,12,6'
+        [Windows.Controls.Grid]::SetColumn($h, $j); [void]$g.Children.Add($h)
+    }
+    $i = 1
+    foreach ($r in $rows) {
+        $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
+        $sep = New-Object Windows.Controls.Border; $sep.BorderBrush = $C.bord; $sep.BorderThickness = '0,1,0,0'
+        [Windows.Controls.Grid]::SetRow($sep, $i); [Windows.Controls.Grid]::SetColumnSpan($sep, $cols.Count); [void]$g.Children.Add($sep)
+        for ($j = 0; $j -lt $cols.Count; $j++) {
+            $v = Valeur-UI $r.($cols[$j]); $v.Margin = '0,6,12,6'
+            if ($v -is [Windows.Controls.StackPanel]) { $v.Children[0].Width = 110 }
+            [Windows.Controls.Grid]::SetRow($v, $i); [Windows.Controls.Grid]::SetColumn($v, $j); [void]$g.Children.Add($v)
+        }
+        $i++
+    }
+    [void]$parent.Children.Add($g)
+}
+function Bouton($texte, $action) {
+    $b = New-Object Windows.Controls.Button
+    $b.Content = $texte; $b.Style = $win.FindResource('Act'); $b.HorizontalAlignment = 'Left'; $b.Margin = '0,10,10,0'
+    $b.Add_Click($action)
+    $b
+}
+
+# ---------- tuiles « en direct »
+$script:LiveTuiles = @{}
+$script:LiveCapt = @{}
+function Tuile($parent, $cle, $titre) {
+    $b = New-Object Windows.Controls.Border
+    $b.Background = $C.carte; $b.BorderBrush = $C.bord; $b.BorderThickness = 1; $b.CornerRadius = 12
+    $b.Padding = '18,14'; $b.Margin = '0,0,14,14'; $b.Width = 215
+    $sp = New-Object Windows.Controls.StackPanel
+    [void]$sp.Children.Add((TB $titre 12.5 $C.doux))
+    $val = TB '…' 28 $C.txt $true; $val.Margin = '0,4,0,2'
+    $sub = TB '' 11.5 $C.doux
+    $bar = Barre 0 $C.vert 175; $bar.Margin = '0,8,0,0'; $bar.HorizontalAlignment = 'Left'
+    [void]$sp.Children.Add($val); [void]$sp.Children.Add($sub); [void]$sp.Children.Add($bar)
+    $b.Child = $sp
+    [void]$parent.Children.Add($b)
+    $script:LiveTuiles[$cle] = @{ Val = $val; Sub = $sub; Bar = $bar }
+}
+function Maj-Tuile($cle, $valTxt, $sub, $pct, $coul) {
+    $t = $script:LiveTuiles[$cle]; if (-not $t) { return }
+    $t.Val.Text = $valTxt; $t.Sub.Text = $sub
+    $t.Bar.Value = [math]::Max(0, [math]::Min(100, $pct)); $t.Bar.Foreground = $coul; $t.Val.Foreground = $coul
+}
+
+function Ligne-Capteur($parent, $x, [switch]$AvecBarre) {
+    $g = New-Object Windows.Controls.Grid
+    foreach ($w in '2*', '230', '110', '150') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; $g.ColumnDefinitions.Add($cd) }
+    $g.Margin = '0,4'
+    $n = TB "$($x.S.Name)" 13.5 $C.txt
+    $h = TB "   $($x.Hw)" 11.5 $C.doux; $h.VerticalAlignment = 'Center'
+    $nsp = New-Object Windows.Controls.StackPanel; $nsp.Orientation = 'Horizontal'; [void]$nsp.Children.Add($n); [void]$nsp.Children.Add($h)
+    [void]$g.Children.Add($nsp)
+    $bar = $null
+    if ($AvecBarre) { $bar = Barre 0 $C.vert 210; [Windows.Controls.Grid]::SetColumn($bar, 1); [void]$g.Children.Add($bar) }
+    $v = TB '' 14 $C.txt $true; [Windows.Controls.Grid]::SetColumn($v, 2); $v.TextAlignment = 'Right'; [void]$g.Children.Add($v)
+    $mm = TB '' 11.5 $C.doux; [Windows.Controls.Grid]::SetColumn($mm, 3); $mm.TextAlignment = 'Right'; $mm.VerticalAlignment = 'Center'; [void]$g.Children.Add($mm)
+    [void]$parent.Children.Add($g)
+    $script:LiveCapt[$x.S.Identifier.ToString()] = @{ X = $x; Val = $v; Bar = $bar; MinMax = $mm }
+}
+
+function Maj-Live {
+    try {
+        if ($script:PC) { Lire-Capteurs -Update | Out-Null }
+        if ($script:PollWmi) { Lire-FansWmi }
+        $nbH = Lire-FansHWiNFO
+        if ($nbH -and -not $script:HWiNFOVu) { $script:HWiNFOVu = $true; if ($Menu.SelectedItem -eq $P_Live) { $script:Refresh = $true; Afficher-Page $P_Live; $script:Refresh = $false } }
+        Verif-Securite
+        if ($script:LiveTuiles.Count) {
+            $cpu = Charge-Cpu
+            Maj-Tuile 'cpu' ('{0:N0} %' -f $cpu) 'utilisation du processeur' $cpu (Couleur-Pct $cpu)
+            $os = Get-CimInstance Win32_OperatingSystem
+            $tot = [double]$os.TotalVisibleMemorySize * 1KB; $lib = [double]$os.FreePhysicalMemory * 1KB
+            $pr = ($tot - $lib) / $tot * 100
+            Maj-Tuile 'ram' ('{0:N0} %' -f $pr) "$(Taille ($tot - $lib)) utilisés sur $(Taille $tot)" $pr (Couleur-Pct $pr)
+            $tc = Temp-Cpu
+            if ($null -ne $tc) { Maj-Tuile 'tcpu' ('{0:N0} °C' -f $tc) $(if ($tc -ge 90) { 'TROP CHAUD !' } elseif ($tc -ge 80) { 'chaud' } else { 'normal' }) $tc (Couleur-Pct ($tc + 5)) }
+            else { Maj-Tuile 'tcpu' '—' 'voir page Ventilos & températures' 0 $C.doux }
+            $tg = Temp-Gpu
+            if ($null -ne $tg) { Maj-Tuile 'tgpu' ('{0:N0} °C' -f $tg) $(if ($tg -ge 88) { 'TROP CHAUD !' } elseif ($tg -ge 80) { 'chaud' } else { 'normal' }) $tg (Couleur-Pct ($tg + 5)) }
+            else { Maj-Tuile 'tgpu' '—' 'non disponible' 0 $C.doux }
+            $fans = @(Capteurs 'Fan')
+            if ($fans.Count) {
+                $max = ($fans | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum
+                Maj-Tuile 'fan' ('{0:N0}' -f $max) "tr/min (le plus rapide sur $($fans.Count))" ($max / 50) $C.acc
+            } else { Maj-Tuile 'fan' '—' 'non lisible sur ce PC' 0 $C.doux }
+        }
+        foreach ($k in @($script:LiveCapt.Keys)) {
+            $e = $script:LiveCapt[$k]; $s = $e.X.S
+            if ($null -eq $s.Value) { $e.Val.Text = '-'; continue }
+            $type = [string]$s.SensorType
+            $v = [double]$s.Value
+            $e.Val.Text = Format-Capteur $type $v
+            if ($null -ne $s.Min -and $null -ne $s.Max) { $e.MinMax.Text = "min $(Format-Capteur $type $s.Min) · max $(Format-Capteur $type $s.Max)" }
+            $coul = $C.txt
+            if ($type -eq 'Temperature') { $coul = if ($v -ge 90) { $C.rouge } elseif ($v -ge 75) { $C.orange } else { $C.vert } }
+            $e.Val.Foreground = $coul
+            if ($e.Bar) {
+                $p = switch ($type) { 'Fan' { $m = [math]::Max(3000, [double]$s.Max); $v / $m * 100 } default { $v } }
+                $e.Bar.Value = [math]::Max(0, [math]::Min(100, $p))
+                $e.Bar.Foreground = $(if ($type -eq 'Temperature') { $coul } elseif ($type -eq 'Fan') { $C.acc } else { Couleur-Pct $v })
+            }
+        }
+        # Historique pour la courbe
+        $fansH = @(Capteurs 'Fan')
+        $hFan = $null
+        if ($fansH.Count) { $hFan = ($fansH | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum }
+        [void]$script:Hist.Add(@{ Cpu = (Temp-Cpu); Gpu = (Temp-Gpu); Load = (Charge-Cpu); Fan = $hFan })
+        if ($script:Hist.Count -gt 200) { $script:Hist.RemoveAt(0) }
+        Dessiner-Courbe
+    } catch { }
+}
+
+function Dessiner-Courbe {
+    if (-not $script:Canvas) { return }
+    $cv = $script:Canvas; $cv.Children.Clear()
+    $W = $cv.Width; $H = $cv.Height
+    foreach ($pct in 0, 25, 50, 75, 100) {
+        $ln = New-Object Windows.Shapes.Line
+        $yy = $H - ($pct / 100 * $H)
+        $ln.X1 = 0; $ln.X2 = $W; $ln.Y1 = $yy; $ln.Y2 = $yy
+        $ln.Stroke = $C.bord; $ln.StrokeThickness = 1
+        [void]$cv.Children.Add($ln)
+    }
+    $n = $script:Hist.Count
+    if ($n -lt 2) { return }
+    $maxFan = 3000
+    $mf = ($script:Hist | ForEach-Object { $_.Fan } | Where-Object { $null -ne $_ } | Measure-Object -Maximum).Maximum
+    if ($mf -gt $maxFan) { $maxFan = $mf }
+    $series = @(
+        @{ K = 'Cpu';  Max = 100;     Coul = (Br '#FF8A5C') },
+        @{ K = 'Gpu';  Max = 100;     Coul = (Br '#B58CFF') },
+        @{ K = 'Load'; Max = 100;     Coul = (Br '#6EA8FF') },
+        @{ K = 'Fan';  Max = $maxFan; Coul = (Br '#4FD68A') }
+    )
+    foreach ($s in $series) {
+        $pl = New-Object Windows.Shapes.Polyline
+        $pl.Stroke = $s.Coul; $pl.StrokeThickness = 2
+        for ($i = 0; $i -lt $n; $i++) {
+            $v = $script:Hist[$i][$s.K]
+            if ($null -eq $v) { continue }
+            $x = $i / ($n - 1) * $W
+            $y = $H - ([math]::Min(1, [double]$v / $s.Max)) * $H
+            [void]$pl.Points.Add((New-Object Windows.Point -ArgumentList $x, $y))
+        }
+        [void]$cv.Children.Add($pl)
+    }
+}
+
+function Aide-HWiNFO($parent) {
+    $b = New-Object Windows.Controls.Border
+    $b.Background = $C.fondBarre; $b.CornerRadius = 8; $b.Padding = '14,12'; $b.Margin = '0,0,0,12'
+    $sp = New-Object Windows.Controls.StackPanel
+    [void]$sp.Children.Add((TB '💡 Dernière chance : HWiNFO' 14 $C.acc $true))
+    [void]$sp.Children.Add((TB 'HWiNFO (gratuit) sait lire le contrôleur interne de nombreux portables. S''il voit le ventilateur, l''appli récupère sa vitesse automatiquement :' 13 $C.txt))
+    foreach ($l in @(
+        '1. Lance HWiNFO64 et choisis « Sensors-only » (capteurs seulement).',
+        '2. Si une ligne « Fan » en RPM apparaît : clic droit dessus > « Report value in Gadget » (ou Paramètres > onglet HWiNFO Gadget > « Enable reporting to Gadget », puis coche le ventilateur).',
+        '3. Laisse HWiNFO ouvert : la vitesse et la courbe s''affichent ici toutes seules en quelques secondes.',
+        'Si HWiNFO ne montre aucune ligne « Fan », la vitesse n''est lisible par aucun logiciel connu sur ce modèle.')) {
+        $t = TB $l 12.5 $C.doux; $t.Margin = '0,3,0,0'; [void]$sp.Children.Add($t)
+    }
+    $exe = Get-ChildItem $Racine -Recurse -Filter 'HWiNFO64.exe' | Select-Object -First 1
+    if ($exe) {
+        [void]$sp.Children.Add((Bouton '▶  Lancer HWiNFO (présent sur la clé)' { Start-Process (Get-ChildItem $Racine -Recurse -Filter 'HWiNFO64.exe' | Select-Object -First 1).FullName }))
+    } else {
+        [void]$sp.Children.Add((Bouton '🌐  Télécharger HWiNFO (site officiel)' { Start-Process 'https://www.hwinfo.com/download/' }))
+        [void]$sp.Children.Add((TB 'Astuce : prends la version « Portable », dézippe-la dans le dossier HWiNFO de la clé, et l''appli affichera un bouton pour la lancer.' 12 $C.doux))
+    }
+    $b.Child = $sp
+    [void]$parent.Children.Add($b)
+}
+
+# Réparer les pilotes : uniquement avec les outils officiels de Windows (Windows Update, Gestionnaire de périphériques).
+# L'appli ne télécharge jamais de pilote depuis un site inconnu.
+function Actions-Pilotes {
+    trap { Add-Content $FichierLog "$(Get-Date) Pilotes : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    $sp = Carte '🔧 Réparer les pilotes'
+    [void]$sp.Children.Add((TB 'Les pilotes viennent de Windows Update et des fabricants (Intel, AMD, Realtek…). L''appli n''utilise que ces sources officielles.' 13 $C.doux))
+    [void]$sp.Children.Add((Bouton '🔍  Ouvrir Windows Update (pilotes optionnels)' {
+        try { Start-Process 'ms-settings:windowsupdate-optionalupdates' } catch { }
+    }))
+    [void]$sp.Children.Add((Bouton '⟳  Lancer maintenant la recherche Windows Update' {
+        $r = [System.Windows.MessageBox]::Show("Windows va chercher et installer les mises à jour disponibles, pilotes compris, en arrière-plan. Le PC peut redémarrer selon les mises à jour.`n`nContinuer ?", 'Diagnostic PC', 'YesNo', 'Question')
+        if ($r -eq 'Yes') {
+            try { Start-Process 'UsoClient.exe' -ArgumentList 'StartScan' -WindowStyle Hidden; Statut 'Recherche Windows Update lancée. Elle tourne en arrière-plan.' }
+            catch { [System.Windows.MessageBox]::Show("Impossible de lancer la recherche : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null }
+        }
+    }))
+    [void]$sp.Children.Add((Bouton '🛠  Réanalyser le matériel' {
+        try { Start-Process 'pnputil.exe' -ArgumentList '/scan-devices' -Wait -WindowStyle Hidden; Statut 'Matériel réanalysé. Relance l''analyse pour mettre la page à jour.' }
+        catch { }
+    }))
+    [void]$sp.Children.Add((Bouton '⚙  Ouvrir le Gestionnaire de périphériques' { try { Start-Process 'devmgmt.msc' } catch { } }))
+    [void]$sp.Children.Add((TB 'Pour un périphérique en erreur : dans le Gestionnaire de périphériques, clic droit dessus > « Mettre à jour le pilote » > « Rechercher automatiquement ». Si ça ne suffit pas : « Désinstaller le périphérique », puis redémarrer le PC, Windows le réinstalle tout seul.' 12.5 $C.doux))
+}
+
+function Page-Checklist {
+    trap { Add-Content $FichierLog "$(Get-Date) Checklist : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    $rows = New-Object System.Collections.ArrayList
+    $tc = Temp-Cpu
+    [void]$rows.Add($(if ($null -eq $tc) { Ligne-Etat 'Température CPU' 'Info' 'Non lue' } elseif ($tc -ge 90) { Ligne-Etat 'Température CPU' 'Bad' ('{0:N0} °C, trop chaud' -f $tc) } elseif ($tc -ge 85) { Ligne-Etat 'Température CPU' 'Warn' ('{0:N0} °C, élevée' -f $tc) } else { Ligne-Etat 'Température CPU' 'OK' ('{0:N0} °C' -f $tc) }))
+    $tg = Temp-Gpu
+    [void]$rows.Add($(if ($null -eq $tg) { Ligne-Etat 'Température GPU' 'Info' 'Non lue' } elseif ($tg -ge 88) { Ligne-Etat 'Température GPU' 'Bad' ('{0:N0} °C, trop chaud' -f $tg) } elseif ($tg -ge 80) { Ligne-Etat 'Température GPU' 'Warn' ('{0:N0} °C, élevée' -f $tg) } else { Ligne-Etat 'Température GPU' 'OK' ('{0:N0} °C' -f $tg) }))
+    $fans = @(Capteurs 'Fan')
+    if ($fans.Count) {
+        $mx = ($fans | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum
+        if ($mx -le 0) { [void]$rows.Add((Ligne-Etat 'Ventilateur' 'Warn' 'Arrêté (0 tr/min)')) }
+        else { [void]$rows.Add((Ligne-Etat 'Ventilateur' 'OK' ('{0:N0} tr/min (le plus rapide)' -f $mx))) }
+    } else {
+        [void]$rows.Add((Ligne-Etat 'Ventilateur' 'Info' 'Vitesse non transmise par ce PC (limite du constructeur)'))
+    }
+    [void]$rows.Add((Ligne-Etat 'Charge CPU' 'Info' ('{0:N0} %' -f (Charge-Cpu))))
+    $sp = Carte '🩺 En direct (se met à jour toutes les 6 secondes)'
+    Rendu-Table $sp $rows
+}
+
+# ---------- pages
+function Afficher-Page($nom) {
+    trap { Add-Content $FichierLog "$(Get-Date) Page : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    $enRafraich = $script:Refresh; $offset = $Zone.VerticalOffset
+    $Contenu.Children.Clear()
+    $script:LiveTuiles = @{}; $script:LiveCapt = @{}; $script:Canvas = $null
+    $TxtTitre.Text = ($nom -replace '^\S+\s+', '')
+    if (-not $enRafraich) { $Zone.ScrollToTop() }
+
+    if ($nom -eq $P_Accueil) {
+        $wp = New-Object Windows.Controls.WrapPanel
+        [void]$Contenu.Children.Add($wp)
+        Tuile $wp 'cpu' '⚙ Processeur'
+        Tuile $wp 'ram' '🧠 Mémoire RAM'
+        Tuile $wp 'tcpu' '🌡 Température CPU'
+        Tuile $wp 'tgpu' '🌡 Température GPU'
+        Tuile $wp 'fan' '🌀 Ventilateurs'
+        $sp = Carte '📋 Bilan rapide'
+        if (-not $EstAdmin) { [void]$sp.Children.Add((Bandeau 'orange' '⚠ Lancé sans droits administrateur : certaines infos manquent.')) }
+        if ($script:Alertes.Count -eq 0) { [void]$sp.Children.Add((Bandeau 'vert' '✅ Aucun problème détecté. Le PC a l''air en bonne santé.')) }
+        foreach ($a in ($script:Alertes | Sort-Object { if ($_.Niveau -eq 'rouge') { 0 } else { 1 } })) {
+            [void]$sp.Children.Add((Bandeau $a.Niveau "$(if ($a.Niveau -eq 'rouge') { '⛔' } else { '⚠' })  $($a.Msg)"))
+        }
+    }
+    if ($nom -eq $P_Live) { Page-Live }
+    if ($nom -eq $P_Check) { Page-Checklist }
+    if ($nom -eq $P_Peri) { Actions-Pilotes }
+
+    foreach ($b in $script:Pages[$nom]) {
+        $sp = Carte $b.Titre
+        switch ($b.Type) {
+            'kv'    { Rendu-KV $sp $b.Data }
+            'table' { Rendu-Table $sp $b.Data }
+            'txt'   { [void]$sp.Children.Add((Valeur-UI $b.Data)) }
+        }
+    }
+    Maj-Live
+    if ($enRafraich) { $Zone.ScrollToVerticalOffset($offset) }
+}
+
+function Bandeau($niveau, $texte) {
+    $b = New-Object Windows.Controls.Border
+    $b.CornerRadius = 8; $b.Padding = '14,10'; $b.Margin = '0,0,0,8'
+    $b.Background = switch ($niveau) { 'rouge' { $C.frouge } 'vert' { $C.fvert } default { $C.forange } }
+    $b.Child = TB $texte 13.5 $C.txt
+    $b
+}
+
+function Page-Live {
+    trap { Add-Content $FichierLog "$(Get-Date) Live : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    if (-not $script:PC) {
+        $sp = Carte '🌀 Activer la lecture des ventilateurs'
+        [void]$sp.Children.Add((TB 'Windows ne donne pas tout seul la vitesse des ventilateurs ni les températures précises. Un clic installe les 2 composants gratuits nécessaires : le module capteurs (gardé sur la clé, une seule fois) et le petit pilote PawnIO (sur ce PC).' 13.5 $C.txt))
+        if ($script:ErreurLHM) { [void]$sp.Children.Add((Bandeau 'rouge' "Erreur au chargement : $($script:ErreurLHM)")) }
+        [void]$sp.Children.Add((Bouton '⬇  Activer les ventilateurs et températures' {
+            try {
+                $this.IsEnabled = $false
+                Activer-Capteurs
+                Statut $(if ($script:PC) { 'Capteurs chargés. Mise à jour toutes les 1,5 seconde.' } else { "Capteurs non chargés : $($script:ErreurLHM)" })
+                Afficher-Page $P_Live
+            } catch {
+                [System.Windows.MessageBox]::Show("Impossible d'activer les capteurs : $($_.Exception.Message)`n`nVérifie la connexion internet (nécessaire la 1re fois).", 'Diagnostic PC') | Out-Null
+                $this.IsEnabled = $true
+            }
+        }))
+        if ($script:FansWmi.Count) {
+            $spf = Carte '🌀 Ventilateurs (lus par le BIOS ou HWiNFO)'
+            foreach ($f in $script:FansWmi.Values) { Ligne-Capteur $spf $f -AvecBarre }
+        } else {
+            $sph = Carte '🌀 Ventilateurs'
+            Aide-HWiNFO $sph
+        }
+        $zones = foreach ($z in Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_ThermalZoneTemperature) {
+            [pscustomobject]@{ 'Zone thermique' = $z.InstanceName; 'Température' = ('{0:N0} °C' -f ($z.CurrentTemperature / 10 - 273.15)) }
+        }
+        $sp2 = Carte '🌡 Températures fournies par Windows (approximatives)'
+        Rendu-Table $sp2 $zones
+        return
+    }
+
+    # ----- Courbe en direct
+    $cg = Carte '📈 Courbe (environ 5 dernières minutes)'
+    $leg = New-Object Windows.Controls.StackPanel; $leg.Orientation = 'Horizontal'; $leg.Margin = '0,0,0,8'
+    foreach ($item in @(@('Température CPU', '#FF8A5C'), @('Température GPU', '#B58CFF'), @('Charge CPU', '#6EA8FF'), @('Ventilateur (tr/min)', '#4FD68A'))) {
+        $pt = TB ("● " + $item[0] + "    ") 12.5 (Br $item[1]); [void]$leg.Children.Add($pt)
+    }
+    [void]$cg.Children.Add($leg)
+    $script:Canvas = New-Object Windows.Controls.Canvas
+    $script:Canvas.Width = 860; $script:Canvas.Height = 180; $script:Canvas.Background = $C.fondBarre
+    [void]$cg.Children.Add($script:Canvas)
+    if (-not (@(Capteurs 'Fan').Count)) {
+        [void]$cg.Children.Add((TB 'Pas de vitesse de ventilateur transmise par ce PC : la courbe ne montre que les températures et la charge.' 12.5 $C.orange))
+    }
+    Dessiner-Courbe
+
+    $fans = @(Capteurs 'Fan')
+    $temps = @(Capteurs 'Temperature')
+    $sp = Carte '🌀 Ventilateurs (en direct)'
+    if ($fans.Count) {
+        foreach ($f in $fans) { Ligne-Capteur $sp $f -AvecBarre }
+        $ctrl = @(Capteurs 'Control')
+        if ($ctrl.Count) {
+            $h = TB 'Puissance de pilotage des ventilateurs' 12.5 $C.doux $true; $h.Margin = '0,14,0,4'; [void]$sp.Children.Add($h)
+            foreach ($c in $ctrl) { Ligne-Capteur $sp $c -AvecBarre }
+        }
+    } else {
+        if (-not (PawnIO-Installe)) {
+            [void]$sp.Children.Add((TB 'Il manque le pilote PawnIO sur ce PC pour lire les ventilateurs.' 14 $C.orange $true))
+            [void]$sp.Children.Add((Bouton '🔧  Installer le pilote PawnIO (une fois par PC)' {
+                try { $this.IsEnabled = $false; Activer-Capteurs; Afficher-Page $P_Live }
+                catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null; $this.IsEnabled = $true }
+            }))
+        } elseif ($script:Portable) {
+            Aide-HWiNFO $sp
+            [void]$sp.Children.Add((TB "Ce PC portable ($($script:InfoPC)) ne transmet pas la vitesse de son ventilateur à Windows." 14 $C.orange $true))
+            [void]$sp.Children.Add((TB 'C''est un choix du fabricant : le ventilateur est piloté en interne par la carte mère, sans capteur accessible. Tout a été essayé (puces de la carte mère, contrôleur interne, BIOS). Les températures ci-dessous permettent quand même de vérifier que le refroidissement marche : si le processeur reste sous 85 °C en plein effort, le ventilateur fait son travail.' 13 $C.doux))
+        } else {
+            [void]$sp.Children.Add((TB 'Aucun ventilateur détecté sur la carte mère.' 14 $C.orange $true))
+            [void]$sp.Children.Add((TB 'Les ventilateurs sont peut-être branchés sur l''alimentation ou un contrôleur RGB non pris en charge, ou la puce de cette carte mère n''est pas encore reconnue. Vérifie aussi que les ventilateurs tournent physiquement.' 13 $C.doux))
+        }
+    }
+    # ----- Contrôle des ventilateurs
+    $pilotables = @(Capteurs 'Control' | Where-Object { $null -ne $_.S.Control })
+    $spc = Carte '🎛 Contrôle des ventilateurs'
+    if ($script:MsgSecurite) { [void]$spc.Children.Add((Bandeau 'rouge' $script:MsgSecurite)) }
+    if ($pilotables.Count) {
+        [void]$spc.Children.Add((TB 'Déplace un curseur pour imposer une vitesse. « Auto » rend la main au PC. Tout repasse en automatique quand tu fermes l''appli, et aussi tout seul si le processeur dépasse 90 °C ou la carte graphique 88 °C.' 13 $C.doux))
+        foreach ($x in $pilotables) {
+            $ctl = $x.S.Control
+            $g = New-Object Windows.Controls.Grid; $g.Margin = '0,10,0,0'
+            foreach ($w in '2*', '280', '150', 'Auto') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; $g.ColumnDefinitions.Add($cd) }
+            $nsp = New-Object Windows.Controls.StackPanel
+            [void]$nsp.Children.Add((TB "$($x.S.Name)" 14 $C.txt $true))
+            [void]$nsp.Children.Add((TB "$($x.Hw)" 11.5 $C.doux))
+            [void]$g.Children.Add($nsp)
+
+            $lbl = TB '' 13.5 $C.txt $true; $lbl.VerticalAlignment = 'Center'; $lbl.Margin = '14,0,0,0'
+            [Windows.Controls.Grid]::SetColumn($lbl, 2); [void]$g.Children.Add($lbl)
+
+            $sl = New-Object Windows.Controls.Slider
+            $sl.Minimum = [math]::Max(0, [double]$ctl.MinSoftwareValue)
+            $sl.Maximum = $(if ($ctl.MaxSoftwareValue -gt 0) { [double]$ctl.MaxSoftwareValue } else { 100 })
+            $sl.TickFrequency = 5; $sl.IsSnapToTickEnabled = $true; $sl.VerticalAlignment = 'Center'
+            $manuel = [string]$ctl.ControlMode -eq 'Software'
+            $sl.Value = $(if ($manuel) { [double]$ctl.SoftwareValue } elseif ($null -ne $x.S.Value) { [double]$x.S.Value } else { 50 })
+            $lbl.Text = $(if ($manuel) { '{0:N0} % (manuel)' -f $ctl.SoftwareValue } else { 'Auto' })
+            $lbl.Foreground = $(if ($manuel) { $C.acc } else { $C.vert })
+            $tag = @{ Ctrl = $ctl; Lbl = $lbl; Id = $x.S.Identifier.ToString() }
+            $sl.Tag = $tag
+            $sl.Add_ValueChanged({ param($s, $e) Regler-Ventilo $s.Tag $e.NewValue })
+            [Windows.Controls.Grid]::SetColumn($sl, 1); [void]$g.Children.Add($sl)
+
+            $ba = Bouton 'Auto' { param($s, $e)
+                $t = $s.Tag
+                try { $t.Ctrl.SetDefault() } catch { }
+                $script:ControlesManuels.Remove($t.Id)
+                $t.Lbl.Text = 'Auto'; $t.Lbl.Foreground = $C.vert
+            }
+            $ba.Tag = $tag; $ba.Margin = '10,0,0,0'; $ba.VerticalAlignment = 'Center'
+            [Windows.Controls.Grid]::SetColumn($ba, 3); [void]$g.Children.Add($ba)
+            [void]$spc.Children.Add($g)
+        }
+        [void]$spc.Children.Add((Bouton '↺  Tout remettre en automatique' {
+            Restaurer-Ventilos; $script:MsgSecurite = ''
+            Statut 'Tous les ventilateurs sont en automatique.'
+            Afficher-Page $P_Live
+        }))
+    } elseif ($script:Portable) {
+        [void]$spc.Children.Add((TB 'Aucun ventilateur pilotable sur ce PC portable.' 14 $C.orange $true))
+        [void]$spc.Children.Add((TB 'Sur la plupart des portables, le ventilateur est commandé par un contrôleur interne propre à chaque modèle. Le piloter demande des réglages spécifiques au modèle (c''est ce que fait NoteBook FanControl, avec une configuration par modèle). Les modifier à l''aveugle peut faire surchauffer le PC, donc l''appli ne le fait pas.' 13 $C.doux))
+    } else {
+        [void]$spc.Children.Add((TB 'Aucun ventilateur pilotable détecté.' 14 $C.orange $true))
+        [void]$spc.Children.Add((TB 'Vérifie que le pilote PawnIO est installé. Dans le BIOS, les ventilateurs doivent être en mode PWM ou DC (pas en « Full speed »).' 13 $C.doux))
+    }
+
+    $sp2 = Carte '🌡 Températures (en direct)'
+    if ($temps.Count) { foreach ($t in $temps) { Ligne-Capteur $sp2 $t -AvecBarre } } else { [void]$sp2.Children.Add((TB 'Aucune température lisible (installe PawnIO, bouton ci-dessus).' 13 $C.doux)) }
+
+    foreach ($grp in @(@('Load', '📊 Charge des composants'), @('Clock', '⏱ Fréquences'), @('Power', '⚡ Consommation électrique'), @('Voltage', '🔋 Tensions'))) {
+        $l = @(Capteurs $grp[0])
+        if (-not $l.Count) { continue }
+        $exp = New-Object Windows.Controls.Expander
+        $exp.Header = TB "$($grp[1]) ($($l.Count) capteurs)" 15 $C.acc $true
+        $exp.Foreground = $C.txt; $exp.Margin = '0,0,0,14'
+        $b = New-Object Windows.Controls.Border; $b.Background = $C.carte; $b.CornerRadius = 12; $b.Padding = '20,12'; $b.Margin = '0,6,0,0'
+        $inner = New-Object Windows.Controls.StackPanel
+        foreach ($x in $l) { Ligne-Capteur $inner $x -AvecBarre:($grp[0] -eq 'Load') }
+        $b.Child = $inner; $exp.Content = $b
+        [void]$Contenu.Children.Add($exp)
+    }
+}
+
+# =====================================================================
+#  EXPORT HTML
+# =====================================================================
+function E($s) { [System.Net.WebUtility]::HtmlEncode([string]$s) }
+function Cell-Html($v) {
+    if ($v -is [psobject] -and $v.PSObject.Properties['__pct']) {
+        $c = if ($v.__pct -ge 90) { 'rouge' } elseif ($v.__pct -ge 75) { 'orange' } else { 'vert' }
+        return "<div class=""barre""><div class=""rempli $c"" style=""width:$([math]::Min(100,[math]::Round($v.__pct)))%""></div><span>$(E $v.Texte)</span></div>"
+    }
+    $s = Txt $v
+    $c = if ($s.StartsWith('✔')) { 'vert' } elseif ($s.StartsWith('⚠')) { 'orange' } elseif ($s.StartsWith('✖')) { 'rouge' } else { '' }
+    if ($c) { "<span class=""t$c"">$(E $s)</span>" } else { E $s }
+}
+function Exporter-Html {
+    trap { Add-Content $FichierLog "$(Get-Date) Export : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
+    Statut 'Création du rapport…'
+    $h = New-Object System.Text.StringBuilder
+    $al = if ($script:Alertes.Count) { ($script:Alertes | ForEach-Object { "<div class=""alerte $($_.Niveau)"">$(E $_.Msg)</div>" }) -join '' } else { '<div class="alerte vert">✅ Aucun problème détecté.</div>' }
+    [void]$h.Append("<section><h2>📋 Bilan rapide</h2>$al</section>")
+    foreach ($nom in $NomsPages) {
+        $blocs = $script:Pages[$nom]
+        $extra = ''
+        if ($nom -eq $P_Live -and $script:PC) {
+            Lire-Capteurs -Update | Out-Null
+            $rows = foreach ($t in 'Fan', 'Temperature', 'Control', 'Load', 'Clock', 'Power', 'Voltage') {
+                foreach ($x in Capteurs $t) { "<tr><td>$(E $t)</td><td>$(E $x.Hw)</td><td>$(E $x.S.Name)</td><td>$(E (Format-Capteur $t ([double]$x.S.Value)))</td></tr>" }
+            }
+            $extra = "<table><tr><th>Type</th><th>Composant</th><th>Capteur</th><th>Valeur</th></tr>$($rows -join '')</table>"
+        }
+        if (-not $blocs.Count -and -not $extra) { continue }
+        [void]$h.Append("<section><h2>$(E $nom)</h2>$extra")
+        foreach ($b in $blocs) {
+            [void]$h.Append("<h3>$(E $b.Titre)</h3>")
+            switch ($b.Type) {
+                'kv' { [void]$h.Append('<table class="kv">'); foreach ($k in $b.Data.Keys) { [void]$h.Append("<tr><th>$(E $k)</th><td>$(Cell-Html $b.Data[$k])</td></tr>") }; [void]$h.Append('</table>') }
+                'txt' { [void]$h.Append("<p>$(Cell-Html $b.Data)</p>") }
+                'table' {
+                    $rows = @($b.Data); if (-not $rows.Count) { [void]$h.Append('<p class="vide">Rien de détecté.</p>'); break }
+                    $cols = $rows[0].PSObject.Properties.Name
+                    [void]$h.Append('<div class="scroll"><table><tr>' + (($cols | ForEach-Object { "<th>$(E $_)</th>" }) -join '') + '</tr>')
+                    foreach ($r in $rows) { [void]$h.Append('<tr>' + (($cols | ForEach-Object { "<td>$(Cell-Html $r.$_)</td>" }) -join '') + '</tr>') }
+                    [void]$h.Append('</table></div>')
+                }
+            }
+        }
+        [void]$h.Append('</section>')
+    }
+    $css = 'body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#0f1115;color:#e6e8ee}header{padding:26px 32px;background:linear-gradient(135deg,#1c2a4a,#0f1115)}header h1{margin:0}header p{margin:4px 0 0;color:#9aa3b2}main{max-width:1150px;margin:auto;padding:24px}section{background:#181b22;border:1px solid #262b36;border-radius:12px;padding:16px 22px;margin-bottom:16px}h2{margin:0 0 8px}h3{color:#6ea8ff;font-size:14px;margin:16px 0 6px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #262b36}th{color:#9aa3b2}.kv th{width:240px}.scroll{overflow-x:auto}.barre{position:relative;background:#262a33;border-radius:6px;height:18px;max-width:340px}.rempli{height:100%;border-radius:6px}.rempli.vert{background:#2f9e5f}.rempli.orange{background:#c98a1b}.rempli.rouge{background:#c23b3b}.barre span{position:absolute;inset:0;text-align:center;font-size:12px;line-height:18px}.tvert{color:#4fd68a}.torange{color:#ffbe4d}.trouge{color:#ff6b6b}.alerte{padding:9px 14px;border-radius:8px;margin-bottom:6px}.alerte.vert{background:#163d2a}.alerte.orange{background:#43330f}.alerte.rouge{background:#4a1717}.vide{color:#9aa3b2}'
+    $html = "<!DOCTYPE html><html lang=""fr""><head><meta charset=""utf-8""><title>Diagnostic $(E $env:COMPUTERNAME)</title><style>$css</style></head><body><header><h1>🔍 Diagnostic de $(E $env:COMPUTERNAME)</h1><p>$(E $script:InfoPC) · $(Get-Date -Format 'dd/MM/yyyy HH:mm')</p></header><main>$($h.ToString())</main></body></html>"
+    $f = Join-Path $DossRap ("Diagnostic_{0}_{1}.html" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HH-mm'))
+    [System.IO.File]::WriteAllText($f, $html, (New-Object System.Text.UTF8Encoding($true)))
+    if (Get-CimInstance Win32_Battery) { powercfg /batteryreport /output (Join-Path $DossRap ("Batterie_{0}_{1}.html" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HH-mm'))) | Out-Null }
+    Statut "Rapport enregistré sur la clé : $f"
+    Start-Process $f
+}
+
+# =====================================================================
+#  ÉVÉNEMENTS
+# =====================================================================
+function Lancer-Analyse {
+    $Menu.Visibility = 'Hidden'; $BtnRescan.IsEnabled = $false; $BtnExport.IsEnabled = $false; $BtnRam.IsEnabled = $false
+    $Contenu.Children.Clear(); $TxtTitre.Text = 'Analyse en cours…'
+    [void]$Contenu.Children.Add((TB 'Analyse complète du PC en cours, ça prend 20 à 40 secondes…' 15 $C.doux))
+    Statut 'Démarrage…'
+    try { Scan-Tout } catch { Add-Content $FichierLog "$(Get-Date) Scan : $($_ | Out-String)" }
+    # Ventilateurs lus par le BIOS (HP / Dell)
+    $script:FansWmi = @{}; Lire-FansWmi; $script:PollWmi = $script:FansWmi.Count -gt 0
+    $script:HWiNFOVu = (Lire-FansHWiNFO) -gt 0
+
+    # Proposer l'activation automatique des capteurs si quelque chose manque
+    if (-not $script:DemandeFaite -and (-not (Trouver-LibLHM) -or -not (PawnIO-Installe))) {
+        $script:DemandeFaite = $true
+        $r = [System.Windows.MessageBox]::Show("Pour afficher la vitesse des ventilateurs et les températures en direct, l'appli doit installer 2 composants gratuits :`n`n• le module capteurs (gardé sur la clé, une seule fois)`n• le pilote PawnIO (petit pilote signé, sur ce PC)`n`nInternet est nécessaire la première fois.`n`nInstaller maintenant ?", 'Diagnostic PC - Capteurs', 'YesNo', 'Question')
+        if ($r -eq 'Yes') {
+            try { Activer-Capteurs }
+            catch { [System.Windows.MessageBox]::Show("Installation impossible : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null }
+        }
+    }
+    Statut 'Chargement des capteurs (ventilateurs, températures)…'
+    if (-not $script:PC) { Init-Capteurs }
+    $TxtPc.Text = "$env:COMPUTERNAME`n$script:InfoPC"
+    $Menu.Items.Clear()
+    foreach ($p in $NomsPages) { [void]$Menu.Items.Add($p) }
+    $Menu.Visibility = 'Visible'; $BtnRescan.IsEnabled = $true; $BtnExport.IsEnabled = $true; $BtnRam.IsEnabled = $true
+    $Menu.SelectedIndex = 0
+    $nb = $script:Alertes.Count
+    Statut "Analyse terminée · $nb problème(s) détecté(s) · capteurs : $(if ($script:PC) { 'en direct' } else { 'module non installé' })"
+}
+
+$Menu.Add_SelectionChanged({ if ($Menu.SelectedItem) { Afficher-Page $Menu.SelectedItem } })
+$BtnRescan.Add_Click({ Lancer-Analyse })
+$BtnExport.Add_Click({ try { Exporter-Html } catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null } })
+$BtnRam.Add_Click({
+    $r = [System.Windows.MessageBox]::Show("Le test de la RAM de Windows va te proposer de REDÉMARRER le PC.`nLe test dure 10 à 20 minutes, puis le résultat s'affiche au retour sur Windows.`n`nContinuer ?", 'Test de la RAM', 'YesNo', 'Question')
+    if ($r -eq 'Yes') { Start-Process mdsched.exe }
+})
+
+$timer = New-Object System.Windows.Threading.DispatcherTimer
+$timer.Interval = [TimeSpan]::FromMilliseconds(1500)
+$timer.Add_Tick({
+    if ($Menu.SelectedItem -in $P_Accueil, $P_Live) { Maj-Live }
+    if ($Menu.SelectedItem -eq $P_Check) {
+        $script:TickCk++
+        if ($script:TickCk % 4 -eq 0) { $script:Refresh = $true; try { Afficher-Page $P_Check } catch { } finally { $script:Refresh = $false } }
+    }
+    # la sécurité des ventilateurs tourne sur toutes les pages
+    if ($script:ControlesManuels.Count -and $Menu.SelectedItem -notin $P_Accueil, $P_Live) { try { Lire-Capteurs -Update | Out-Null; Verif-Securite } catch { } }
+})
+
+# Filet de sécurité : une erreur dans l'interface ne doit jamais fermer l'appli
+$win.Dispatcher.Add_UnhandledException({
+    param($s, $e)
+    Add-Content $FichierLog "$(Get-Date) Interface : $($e.Exception | Out-String)"
+    $e.Handled = $true
+})
+
+$win.Add_ContentRendered({ Lancer-Analyse; $timer.Start() })
+$win.Add_Closed({ $timer.Stop(); Restaurer-Ventilos; if ($script:PC) { try { $script:PC.Close() } catch {} } })
+
+try {
+    [void]$win.ShowDialog()
+} catch {
+    Add-Content $FichierLog "$(Get-Date) Fatal : $($_ | Out-String)"
+    [System.Windows.Forms.MessageBox]::Show("Erreur : $($_.Exception.Message)`nDétails dans Rapports\erreurs.log", 'Diagnostic PC') | Out-Null
+}
