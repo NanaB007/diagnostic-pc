@@ -1,0 +1,78 @@
+==========================================================
+  DIAGNOSTIC PC - VERSION LINUX  (Ubuntu, Wubuntu, Mint...)
+==========================================================
+
+A QUOI CA SERT
+--------------
+Meme appli que la version Windows, mais pour Linux.
+Elle s'ouvre dans ton navigateur (Firefox, Chrome...).
+Rien a installer : il faut seulement Python 3, deja present
+sur Ubuntu, Wubuntu et Linux Mint.
+
+
+COMMENT LA LANCER  (3 etapes)
+-----------------------------
+  1. Ouvre un TERMINAL  (touches Ctrl + Alt + T)
+
+  2. Ecris  bash  puis un ESPACE.
+     Ensuite GLISSE le fichier LANCER-DIAGNOSTIC.sh
+     (dossier "linux" de la cle) dans le terminal.
+     Appuie sur Entree.
+
+        bash /media/.../linux/LANCER-DIAGNOSTIC.sh
+        ^^^^                 ^^^^^^^^^^^^^^^^^^^^
+        tu l'ecris           tu glisses le fichier
+
+  3. Tape ton mot de passe puis Entree.
+     ---> Il ne s'affiche PAS quand tu tapes : c'est normal.
+     ---> Sans mot de passe (3 fois Entree), l'appli marche
+          quand meme, mais avec moins d'informations.
+
+  L'appli s'ouvre toute seule dans le navigateur.
+  LAISSE LE TERMINAL OUVERT tant que tu utilises l'appli.
+
+
+L'APPLI  (menu a gauche)
+------------------------
+  En direct ........ temperatures, ventilateurs, processeur,
+                     memoire, batterie + COURBE (5 minutes)
+  Checklist ........ verifications avec coches :
+                     vert = OK, jaune = a surveiller,
+                     rouge = probleme, bleu = information
+  Reparer les pilotes  appareils sans pilote + installation
+                     des pilotes recommandes (outil officiel
+                     Ubuntu "ubuntu-drivers")
+  Systeme, Marque, Processeur, RAM, Carte graphique,
+  Stockage, Reseau, Batterie, Peripheriques, Securite,
+  Logiciels ........ tout ce qu'il y a dans le PC
+
+
+LES BOUTONS EN HAUT
+-------------------
+  Relancer l'analyse ..... refait le scan complet
+  Exporter le rapport .... cree un fichier HTML dans
+                           le dossier  linux/Rapports
+  Quitter (menu gauche) .. arrete l'appli
+
+
+VENTILATEURS
+------------
+Beaucoup de portables ne donnent PAS la vitesse du
+ventilateur a Linux. Dans ce cas l'appli affiche
+"Non transmis". Pour essayer de la trouver :
+     sudo apt install lm-sensors
+     sudo sensors-detect      (Entree a chaque question)
+Redemarre le PC, puis relance l'appli.
+L'appli ne pilote PAS les ventilateurs (lecture seulement).
+
+
+EN CAS DE PROBLEME
+------------------
+  - "Permission non accordee" : n'oublie pas le mot  bash
+    devant le fichier (etape 2).
+  - Le navigateur ne s'ouvre pas : copie l'adresse affichee
+    dans le terminal (http://127.0.0.1:...) dans le navigateur.
+  - Les erreurs sont notees dans  linux/Rapports/erreurs-linux.log
+
+L'appli ne fonctionne que sur ton PC (adresse 127.0.0.1) :
+personne d'autre ne peut s'y connecter.

@@ -3,3 +3,6 @@ Rapports/*.log
 LibreHardwareMonitor/*.zip
 LibreHardwareMonitor/*.dll
 LibreHardwareMonitor/*.exe
+linux/Rapports/*.html
+linux/Rapports/*.log
+__pycache__/

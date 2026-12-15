@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostic PC - Linux</title>
+<style>
+:root{--bg:#09090b;--card:#111113;--bord:#27272a;--txt:#fafafa;--muted:#a1a1aa;--ok:#22c55e;--warn:#eab308;--bad:#ef4444;--info:#60a5fa;--fan:#60a5fa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Ubuntu,sans-serif;letter-spacing:.01em}
+.app{display:flex;min-height:100vh}
+nav{width:240px;flex:none;border-right:1px solid var(--bord);padding:20px 12px;position:sticky;top:0;height:100vh;overflow:auto}
+nav h1{font-size:17px;margin:0 8px 2px}
+nav .sous{color:var(--muted);font-size:13px;margin:0 8px 18px}
+nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--muted);font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;cursor:pointer}
+nav button:hover{background:#18181b;color:var(--txt)}
+nav button.actif{background:#27272a;color:var(--txt);font-weight:600}
+nav .sep{height:1px;background:var(--bord);margin:12px 6px}
+main{flex:1;padding:24px 32px 60px;max-width:1150px}
+.haut{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.haut h2{margin:0;font-size:24px;flex:1}
+.btn{background:var(--txt);color:#09090b;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.btn.sec{background:#18181b;color:var(--txt);border:1px solid var(--bord)}
+.btn:disabled{opacity:.5;cursor:default}
+.aide{border:1px dashed #3f3f46;border-radius:10px;padding:10px 14px;color:var(--muted);margin-bottom:18px;font-size:15px}
+.aide b{color:var(--txt)}
+.carte{background:var(--card);border:1px solid var(--bord);border-radius:12px;padding:18px;margin-bottom:18px}
+.carte h3{margin:0 0 12px;font-size:16px}
+.tuiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.tuile{background:var(--card);border:1px solid var(--bord);border-radius:12px;padding:14px 16px}
+.tuile .l{color:var(--muted);font-size:14px}
+.tuile .v{font-size:28px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.tuile .v small{font-size:15px;color:var(--muted);font-weight:500}
+.tuile.ok{border-color:#14532d}.tuile.warn{border-color:#713f12}.tuile.bad{border-color:#7f1d1d}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--bord);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+.kv th{width:36%}
+.note{color:var(--muted);margin:8px 0 0}
+canvas{width:100%;height:260px;display:block}
+.leg{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--muted);margin-top:8px}
+.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.check{display:flex;align-items:flex-start;gap:12px;padding:11px 4px;border-bottom:1px solid var(--bord)}
+.check .ic{flex:none;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}
+.ic.ok{background:#14532d;color:#86efac}.ic.warn{background:#713f12;color:#fde047}.ic.bad{background:#7f1d1d;color:#fca5a5}.ic.info{background:#1e3a8a;color:#bfdbfe}
+.check .d{color:var(--muted);font-size:14px}
+pre{background:#000;border:1px solid var(--bord);border-radius:8px;padding:12px;white-space:pre-wrap;font-size:13px;max-height:360px;overflow:auto}
+.charge{display:flex;flex-direction:column;align-items:center;justify-content:center;height:60vh;gap:14px;color:var(--muted)}
+.rond{width:42px;height:42px;border:4px solid #27272a;border-top-color:var(--txt);border-radius:50%;animation:t 1s linear infinite}
+@keyframes t{to{transform:rotate(360deg)}}
+.toast{position:fixed;bottom:20px;right:20px;background:var(--txt);color:#09090b;padding:12px 16px;border-radius:10px;font-weight:600;display:none;max-width:420px}
+.toast a{color:#1d4ed8}
+.alerte{background:#450a0a;border:1px solid #7f1d1d;color:#fecaca;border-radius:10px;padding:10px 14px;margin-bottom:16px;display:none;font-weight:600}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav id="nav">
+    <h1>Diagnostic PC</h1>
+    <div class="sous">Version Linux</div>
+    <button data-p="live" class="actif">📈 En direct</button>
+    <button data-p="checklist">✅ Checklist</button>
+    <button data-p="pilotes">🔧 Réparer les pilotes</button>
+    <div class="sep"></div>
+    <div id="navScan"></div>
+    <div class="sep"></div>
+    <button id="btnQuit">⏻ Quitter l'appli</button>
+  </nav>
+  <main>
+    <div class="alerte" id="alerte"></div>
+    <div class="haut">
+      <h2 id="titre">En direct</h2>
+      <button class="btn sec" id="btnRescan">↻ Relancer l'analyse</button>
+      <button class="btn" id="btnExport">⬇ Exporter le rapport</button>
+    </div>
+    <div id="page"></div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+const K = new URLSearchParams(location.search).get('k') || '';
+const api = (p, body) => fetch(p + (p.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(K),
+  body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}
+).then(r => r.json());
+const esc = s => String(s ?? '-').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+
+let page = 'live', scan = null, live = null, hist = [], checks = null, pil = {sortie: '', job: null};
+const MAXH = 200;
+
+function toast(html, ms = 6000) { const t = $('toast'); t.innerHTML = html; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', ms); }
+function etat(v, a, b) { return v == null ? '' : v < a ? 'ok' : v < b ? 'warn' : 'bad'; }
+function n(v, u, d = 0) { return v == null ? '<span style="color:var(--muted)">—</span>' : (Number(v).toFixed(d).replace('.', ',') + (u ? ' <small>' + u + '</small>' : '')); }
+
+// ---------- Navigation ----------
+document.querySelectorAll('nav button[data-p]').forEach(b => b.onclick = () => aller(b.dataset.p));
+function aller(p) {
+  page = p;
+  document.querySelectorAll('nav button[data-p]').forEach(b => b.classList.toggle('actif', b.dataset.p === p));
+  rendre();
+}
+function majNav() {
+  const z = $('navScan');
+  if (!scan || !scan.pret) { z.innerHTML = '<div class="sous">Analyse en cours…</div>'; return; }
+  z.innerHTML = scan.sections.map(s => `<button data-p="${esc(s.id)}">${esc(s.titre)}</button>`).join('');
+  z.querySelectorAll('button').forEach(b => { b.onclick = () => aller(b.dataset.p); b.classList.toggle('actif', b.dataset.p === page); });
+}
+
+// ---------- Pages ----------
+function rendre() {
+  const P = $('page');
+  if (page === 'live') { $('titre').textContent = 'En direct'; return pageLive(P); }
+  if (page === 'checklist') { $('titre').textContent = 'Checklist'; return pageChecklist(P); }
+  if (page === 'pilotes') { $('titre').textContent = 'Réparer les pilotes'; return pagePilotes(P); }
+  const s = scan && scan.sections.find(x => x.id === page);
+  if (!s) { P.innerHTML = '<div class="charge"><div class="rond"></div>Analyse en cours…</div>'; return; }
+  $('titre').textContent = s.titre;
+  let h = '';
+  if (s.kv.length) h += '<div class="carte"><table class="kv">' + s.kv.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('') + '</table></div>';
+  for (const t of s.tables) {
+    h += `<div class="carte"><h3>${esc(t.titre)}</h3>`;
+    h += t.rows.length ? '<div style="overflow:auto"><table><tr>' + t.cols.map(c => `<th>${esc(c)}</th>`).join('') + '</tr>' +
+      t.rows.map(r => '<tr>' + r.map(c => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</table></div>' : '<p class="note">Rien à afficher.</p>';
+    h += '</div>';
+  }
+  for (const no of s.notes) h += `<p class="aide">👉 ${esc(no)}</p>`;
+  P.innerHTML = h;
+}
+
+function pageLive(P) {
+  if (!P.querySelector('#cv')) {
+    P.innerHTML = `
+      <div class="aide">👉 Les valeurs se mettent à jour <b>toutes les 1,5 secondes</b>. La courbe montre les 5 dernières minutes.</div>
+      <div class="tuiles" id="tuiles"></div>
+      <div class="carte"><h3>Courbe</h3><canvas id="cv"></canvas>
+        <div class="leg"><span><i style="background:#fafafa"></i>Température CPU (°C)</span>
+        <span><i style="background:#a1a1aa"></i>Utilisation CPU (%)</span>
+        <span><i style="background:var(--fan)"></i>Ventilateur (tr/min, échelle de droite)</span></div></div>
+      <div id="sansFan"></div>
+      <div class="carte"><h3>Toutes les températures</h3><div id="tTemps"></div></div>
+      <div class="carte"><h3>Ventilateurs</h3><div id="tFans"></div></div>`;
+  }
+  majLive();
+}
+
+function majLive() {
+  if (page !== 'live' || !live) return;
+  const L = live, f0 = L.fans[0];
+  const b = L.batterie;
+  const T = [
+    ['Température CPU', n(L.cpu_temp, '°C', 1), etat(L.cpu_temp, 80, 90)],
+    ['Utilisation CPU', n(L.cpu_usage, '%'), ''],
+    ['Fréquence CPU', n(L.freq_mhz, 'MHz'), ''],
+    ['Mémoire', n(L.ram_pct, '%'), etat(L.ram_pct, 85, 95)],
+    ['Ventilateur', f0 ? n(f0.rpm, 'tr/min') : '<small>Non transmis</small>', f0 ? '' : ''],
+  ];
+  if (L.gpu_temp != null) T.push(['Température GPU', n(L.gpu_temp, '°C'), etat(L.gpu_temp, 80, 88)]);
+  if (b) T.push(['Batterie', n(b.charge, '%') + `<div class="l" style="font-size:13px">${esc(b.etat)}${b.watts ? ' · ' + String(b.watts).replace('.', ',') + ' W' : ''}</div>`, '']);
+  $('tuiles').innerHTML = T.map(([l, v, c]) => `<div class="tuile ${c}"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
+  $('tTemps').innerHTML = L.temps.length ? '<table><tr><th>Capteur</th><th>Nom</th><th>Température</th></tr>' +
+    L.temps.map(t => `<tr><td>${esc(t.capteur)}</td><td>${esc(t.label)}</td><td>${n(t.c, '°C', 1)}</td></tr>`).join('') + '</table>'
+    : '<p class="note">Aucun capteur de température trouvé.</p>';
+  $('tFans').innerHTML = L.fans.length ? '<table><tr><th>Ventilateur</th><th>Vitesse</th></tr>' +
+    L.fans.map(f => `<tr><td>${esc(f.nom)}</td><td>${n(f.rpm, 'tr/min')}</td></tr>`).join('') + '</table>'
+    : '<p class="note">Aucune vitesse de ventilateur.</p>';
+  $('sansFan').innerHTML = L.fans.length ? '' : `<div class="aide">👉 <b>Ton PC ne donne pas la vitesse du ventilateur à Linux.</b>
+    C'est le cas sur beaucoup de portables. Pour essayer de la trouver : ouvre un terminal et tape
+    <b>sudo apt install lm-sensors</b> puis <b>sudo sensors-detect</b> (appuie sur Entrée à chaque question),
+    redémarre, et relance l'appli. Si rien n'apparaît, ton PC ne la transmet pas du tout.</div>`;
+  dessiner();
+}
+
+function dessiner() {
+  const c = $('cv'); if (!c) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, Hh = c.clientHeight;
+  c.width = W * dpr; c.height = Hh * dpr;
+  const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const gl = 44, gr = 64, gt = 10, gb = 22, w = W - gl - gr, h = Hh - gt - gb;
+  const rpmMax = Math.max(1000, ...hist.map(p => p.fan || 0)) * 1.2;
+  g.font = '12px system-ui'; g.fillStyle = '#a1a1aa'; g.strokeStyle = '#27272a'; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = gt + h * i / 4;
+    g.beginPath(); g.moveTo(gl, y); g.lineTo(gl + w, y); g.stroke();
+    g.textAlign = 'right'; g.fillText((100 - 25 * i) + '', gl - 8, y + 4);
+    g.textAlign = 'left'; g.fillText(Math.round(rpmMax * (1 - i / 4)) + '', gl + w + 8, y + 4);
+  }
+  g.textAlign = 'left'; g.fillText('°C / %', 4, Hh - 4); g.textAlign = 'right'; g.fillText('tr/min', W - 4, Hh - 4);
+  const trace = (cle, vmax, col, dash) => {
+    g.strokeStyle = col; g.lineWidth = 2.2; g.setLineDash(dash); g.beginPath(); let go = false;
+    hist.forEach((p, i) => {
+      const v = p[cle]; if (v == null) { go = false; return; }
+      const x = gl + w * i / (MAXH - 1), y = gt + h - Math.min(v, vmax) / vmax * h;
+      go ? g.lineTo(x, y) : g.moveTo(x, y); go = true;
+    });
+    g.stroke(); g.setLineDash([]);
+  };
+  trace('cpu_usage', 100, '#a1a1aa', [6, 4]);
+  trace('fan', rpmMax, '#60a5fa', []);
+  trace('cpu_temp', 100, '#fafafa', []);
+}
+
+function pageChecklist(P) {
+  if (!checks) { P.innerHTML = '<div class="charge"><div class="rond"></div>Vérification…</div>'; return; }
+  const sym = {ok: '✓', warn: '!', bad: '✕', info: 'i'};
+  const nb = k => checks.items.filter(i => i.etat === k).length;
+  P.innerHTML = `<div class="aide">👉 Mise à jour automatique toutes les 6 secondes.
+    <b style="color:var(--ok)">✓ ${nb('ok')} OK</b> · <b style="color:var(--warn)">! ${nb('warn')} à surveiller</b> ·
+    <b style="color:var(--bad)">✕ ${nb('bad')} problème(s)</b></div><div class="carte">` +
+    checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div></div></div>`).join('') + '</div>';
+}
+
+function pagePilotes(P) {
+  const sp = scan && scan.pret ? (scan.sections.find(s => s.id === 'peripheriques') || {tables: []}).tables.find(t => t.titre.includes('SANS')) : null;
+  const j = pil.job;
+  P.innerHTML = `
+    <div class="aide">👉 <b>Étape 1</b> : clique sur « Chercher les pilotes ». <b>Étape 2</b> : si un pilote est
+      « recommended », clique sur « Installer les pilotes recommandés ». <b>Étape 3</b> : redémarre le PC.
+      L'appli utilise l'outil officiel d'Ubuntu (<b>ubuntu-drivers</b>).</div>
+    <div class="carte"><h3>Appareils sans pilote</h3>${!scan || !scan.pret ? '<p class="note">Analyse en cours…</p>' :
+      sp ? '<table><tr>' + sp.cols.map(c => `<th>${esc(c)}</th>`).join('') + '</tr>' + sp.rows.map(r => '<tr>' + r.map(c => `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</table>'
+      : '<p style="color:var(--ok);margin:0">✓ Tous les appareils ont un pilote.</p>'}</div>
+    <div class="carte"><h3>Pilotes recommandés</h3>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        <button class="btn sec" id="bChercher">🔍 Chercher les pilotes</button>
+        <button class="btn" id="bInstaller" ${scan && !scan.root ? 'disabled title="Relance avec le mot de passe administrateur"' : ''} ${j && j.en_cours ? 'disabled' : ''}>Installer les pilotes recommandés</button>
+      </div>
+      ${pil.sortie ? `<pre>${esc(pil.sortie)}</pre>` : ''}
+      ${j && (j.en_cours || j.fini) ? `<h3 style="margin-top:14px">${j.en_cours ? 'Installation en cours… (ne ferme pas l\'appli)' : j.code === 0 ? '✓ Terminé. Redémarre le PC.' : '✕ Terminé avec une erreur (code ' + j.code + ')'}</h3><pre>${esc(j.sortie || '…')}</pre>` : ''}
+    </div>
+    <div class="aide">Autre moyen : ouvre <b>Logiciels et mises à jour</b> → onglet <b>Pilotes additionnels</b>.</div>`;
+  $('bChercher').onclick = async () => { pil.sortie = 'Recherche en cours…'; pagePilotes(P); const r = await api('/api/pilotes/liste', {}); pil.sortie = r.sortie; pagePilotes(P); };
+  $('bInstaller').onclick = async () => {
+    if (!confirm("Installer les pilotes recommandés par Ubuntu ?\nCela peut prendre plusieurs minutes. Il faudra redémarrer après.")) return;
+    const r = await api('/api/pilotes/installer', {}); toast(esc(r.message)); suivreJob();
+  };
+}
+async function suivreJob() {
+  pil.job = await api('/api/pilotes/etat');
+  if (page === 'pilotes') pagePilotes($('page'));
+  if (pil.job.en_cours) setTimeout(suivreJob, 2000);
+}
+
+// ---------- Boucles ----------
+async function boucleScan() {
+  try { scan = await api('/api/scan'); } catch (e) { return horsLigne(); }
+  majNav();
+  if (page !== 'live' && page !== 'checklist') rendre();
+  if (!scan.pret) setTimeout(boucleScan, 1500);
+  else if (!scan.root) { const a = $('alerte'); a.style.display = 'block'; a.style.background = '#1e293b'; a.style.borderColor = '#334155'; a.style.color = '#cbd5e1';
+    a.textContent = "ℹ L'appli tourne sans le mot de passe administrateur : la RAM détaillée, la santé des disques et le pare-feu ne sont pas lus."; }
+}
+let tick = 0;
+async function boucleLive() {
+  try { live = await api('/api/live'); } catch (e) { return horsLigne(); }
+  hist.push({t: live.t, cpu_temp: live.cpu_temp, cpu_usage: live.cpu_usage, fan: live.fans[0] ? live.fans[0].rpm : null});
+  if (hist.length > MAXH) hist.shift();
+  const a = $('alerte');
+  if ((live.cpu_temp ?? 0) >= 90 || (live.gpu_temp ?? 0) >= 88) {
+    a.style.cssText = 'display:block'; a.textContent = '⚠ Le PC est très chaud ! Ferme les programmes lourds et vérifie que les aérations ne sont pas bouchées.';
+  }
+  majLive();
+  if (tick++ % 4 === 0) { checks = await api('/api/checklist'); if (page === 'checklist') pageChecklist($('page')); }
+  setTimeout(boucleLive, 1500);
+}
+function horsLigne() {
+  document.body.innerHTML = '<div class="charge" style="color:#fafafa">L\'appli est fermée. Tu peux fermer cet onglet.</div>';
+}
+
+$('btnExport').onclick = async () => {
+  $('btnExport').disabled = true;
+  try {
+    const r = await api('/api/export', {historique: hist});
+    toast(`✓ Rapport enregistré : ${esc(r.chemin)}<br><a target="_blank" href="/rapport?f=${encodeURIComponent(r.fichier)}&k=${encodeURIComponent(K)}">Ouvrir le rapport</a>`, 12000);
+  } finally { $('btnExport').disabled = false; }
+};
+$('btnRescan').onclick = async () => { await api('/api/rescan', {}); scan = null; majNav(); rendre(); setTimeout(boucleScan, 500); };
+$('btnQuit').onclick = async () => { if (!confirm('Fermer l\'appli ?')) return; try { await api('/api/quitter', {}); } catch (e) {} horsLigne(); };
+window.addEventListener('resize', dessiner);
+
+rendre(); boucleScan(); boucleLive();
+</script>
+</body>
+</html>
