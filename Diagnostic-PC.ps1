@@ -4,7 +4,7 @@
     Lancer via LANCER-DIAGNOSTIC.bat (droits administrateur demandés automatiquement).
 #>
 
-$Version = '9.0'
+$Version = '10.0'
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference    = 'SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -16,6 +16,59 @@ New-Item -ItemType Directory -Force -Path $DossRap, $DossLHM | Out-Null
 $FichierLog = Join-Path $DossRap 'erreurs.log'
 
 $EstAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+# =====================================================================
+#  RÉGLAGES ET LANGUE
+# =====================================================================
+$FichierReglages = Join-Path $DossRap 'reglages.json'
+$script:Reglages = @{ Theme = 'pc'; Couleur = 'noir'; Langue = 'pc' }
+if (Test-Path $FichierReglages) {
+    $lu = try { [IO.File]::ReadAllText($FichierReglages) | ConvertFrom-Json } catch { $null }
+    if ($lu.Theme -in 'pc', 'sombre', 'clair') { $script:Reglages.Theme = $lu.Theme }
+    if ($lu.Langue -in 'pc', 'fr', 'en') { $script:Reglages.Langue = $lu.Langue }
+    if ($lu.Couleur -in 'noir', 'bleu', 'violet') { $script:Reglages.Couleur = $lu.Couleur }
+}
+# Le français est la langue du code. En anglais, T traduit chaque texte au moment de l'afficher
+# avec langues\en.json : « textes » (phrases fixes) puis « motifs » (phrases avec un nombre ou un nom).
+$script:Langue = $script:Reglages.Langue
+if ($script:Langue -eq 'pc') { $script:Langue = $(if ((Get-UICulture).TwoLetterISOLanguageName -eq 'fr') { 'fr' } else { 'en' }) }
+$script:Textes = $null; $script:MemoT = @{}
+function Charger-Langue {
+    $script:MemoT = @{}; $script:Textes = $null
+    if ($script:Langue -ne 'en') { return }
+    try {
+        $j = [IO.File]::ReadAllText((Join-Path $Racine 'langues\en.json')) | ConvertFrom-Json
+        $script:Textes = New-Object 'System.Collections.Generic.Dictionary[string,string]'
+        foreach ($x in $j.textes.PSObject.Properties) { $script:Textes[$x.Name] = $x.Value }
+        $script:Motifs = @(foreach ($m in $j.motifs) { , @((New-Object regex $m[0]), $m[1]) })
+        $script:UnMotif = New-Object regex (($j.motifs | ForEach-Object { "(?:$($_[0]))" }) -join '|')
+    } catch { $script:Langue = 'fr'; $script:Textes = $null }   # fichier absent : l'appli reste en français
+}
+function T([string]$s) {
+    if (-not $script:Textes -or -not $s) { return $s }
+    if ($script:MemoT.ContainsKey($s)) { return $script:MemoT[$s] }
+    $res = $null
+    if ($script:Textes.ContainsKey($s)) { $res = $script:Textes[$s] }
+    elseif ($s -match '^([^\p{L}\p{N}«(\[]+)([\s\S]+)$') { $avant = $Matches[1]; $res = $avant + (T $Matches[2]) }   # symbole ou émoji devant
+    elseif ($script:UnMotif.IsMatch($s)) {
+        foreach ($m in $script:Motifs) {
+            $g = $m[0].Match($s)
+            if ($g.Success) {
+                $res = $m[1]
+                for ($i = 1; $i -lt $g.Groups.Count; $i++) { $res = $res.Replace("{$i}", (T $g.Groups[$i].Value)) }
+                break
+            }
+        }
+    }
+    if ($null -eq $res) { $res = $s }
+    $res = $res -creplace '(?<=\d) To\b', ' TB' -creplace '(?<=\d) Go\b', ' GB' -creplace '(?<=\d) Mo\b', ' MB' -creplace '(?<=\d) Ko\b', ' KB' -creplace '(?<=\d) tr/min', ' rpm'
+    if ($script:MemoT.Count -gt 5000) { $script:MemoT.Clear() }
+    $script:MemoT[$s] = $res
+    $res
+}
+Charger-Langue
+function Demander($texte, $titre = 'Diagnostic PC', $boutons = 'YesNo') { [System.Windows.MessageBox]::Show((T $texte), (T $titre), $boutons, 'Question') }
+function Informer($texte) { [System.Windows.MessageBox]::Show((T $texte), (T 'Diagnostic PC')) | Out-Null }
 
 # =====================================================================
 #  OUTILS
@@ -35,20 +88,20 @@ function Pct($p, $texte) { [pscustomobject]@{ __pct = [double]$p; Texte = $texte
 function PctBon($p, $texte) { [pscustomobject]@{ __pct = [double]$p; Texte = $texte; Bon = $true } }
 function Txt($v) { if ($null -eq $v -or "$v" -eq '') { '-' } else { "$v".Trim() } }
 
-$P_Accueil = '🏠  Vue d''ensemble'
-$P_Live    = '🌀  Ventilos & températures'
-$P_Cpu     = '⚙  Processeur'
-$P_Ram     = '🧠  Mémoire RAM'
-$P_Gpu     = '🎮  Carte graphique & écrans'
-$P_Mb      = '🔌  Carte mère & BIOS'
-$P_Disk    = '💾  Stockage'
-$P_Net     = '🌐  Réseau'
-$P_Bat     = '🔋  Batterie'
-$P_Peri    = '🧩  Périphériques'
-$P_Sec     = '🛡  Sécurité & santé'
-$P_Log     = '📦  Logiciels'
-$P_Check   = '✅  Checklist'
-$P_Outils  = '🧪  Outils & réglages'
+$P_Accueil = T '🏠  Vue d''ensemble'
+$P_Live    = T '🌀  Ventilos & températures'
+$P_Cpu     = T '⚙  Processeur'
+$P_Ram     = T '🧠  Mémoire RAM'
+$P_Gpu     = T '🎮  Carte graphique & écrans'
+$P_Mb      = T '🔌  Carte mère & BIOS'
+$P_Disk    = T '💾  Stockage'
+$P_Net     = T '🌐  Réseau'
+$P_Bat     = T '🔋  Batterie'
+$P_Peri    = T '🧩  Périphériques'
+$P_Sec     = T '🛡  Sécurité & santé'
+$P_Log     = T '📦  Logiciels'
+$P_Check   = T '✅  Checklist'
+$P_Outils  = T '🧪  Outils & réglages'
 $NomsPages = $P_Accueil, $P_Check, $P_Live, $P_Outils, $P_Cpu, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Net, $P_Bat, $P_Peri, $P_Sec, $P_Log
 
 $script:Pages   = [ordered]@{}
@@ -77,6 +130,8 @@ $Conseils = @(
     @{ Motif = 'Aucun antivirus';           Texte = 'Ouvre « Sécurité Windows » et active la protection en temps réel (gratuite et déjà installée).' }
     @{ Motif = 'arrêts brutaux';            Texte = 'Regarde les plantages dans « Sécurité & santé », puis lance le test de la RAM et le test de refroidissement.' }
     @{ Motif = 'Aucune mise à jour';        Texte = 'Paramètres > Windows Update > Rechercher des mises à jour.' }
+    @{ Motif = '^Carte graphique .* chaude'; Texte = 'Ventile mieux le boîtier et enlève la poussière de la carte graphique. Vérifie que ses ventilateurs tournent.' }
+    @{ Motif = '^Disque lent';             Texte = 'Ferme les logiciels qui utilisent le disque et recommence. S''il reste lent, sauvegarde tes fichiers et envisage un SSD.' }
     @{ Motif = 'Refroidissement';           Texte = 'Enlève la poussière et dégage les aérations. Si rien ne change, la pâte thermique est peut-être à refaire.' }
 )
 function Conseil($msg) { foreach ($x in $Conseils) { if ($msg -match $x.Motif) { return $x.Texte } } }
@@ -627,16 +682,16 @@ function Restaurer-Ventilos {
 function Regler-Ventilo($tag, [double]$valeur) {
     # Sans température du processeur, la sécurité ne peut pas fonctionner : pas de réglage manuel
     if ($null -eq (Temp-Cpu)) {
-        $tag.Lbl.Text = 'bloqué : température CPU non lue'; $tag.Lbl.Foreground = $C.orange
+        $tag.Lbl.Text = T 'bloqué : température CPU non lue'; $tag.Lbl.Foreground = $C.orange
         return
     }
     try {
         $tag.Ctrl.SetSoftware([float]$valeur)
         $script:ControlesManuels[$tag.Id] = $tag.Ctrl
-        $tag.Lbl.Text = '{0:N0} % (manuel)' -f $valeur
+        $tag.Lbl.Text = T ('{0:N0} % (manuel)' -f $valeur)
         $tag.Lbl.Foreground = $(if ($valeur -lt 30) { $C.orange } else { $C.acc })
     } catch {
-        $tag.Lbl.Text = 'refusé par le matériel'
+        $tag.Lbl.Text = T 'refusé par le matériel'
         $tag.Lbl.Foreground = $C.rouge
     }
 }
@@ -659,6 +714,10 @@ function Verif-Securite {
     }
 }
 
+function Relancer-Appli {
+    Start-Process 'powershell.exe' -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
+    $win.Close()
+}
 # ---------- Tout activer d'un coup (module + pilote)
 function Activer-Capteurs {
     $relancer = $false
@@ -667,11 +726,7 @@ function Activer-Capteurs {
         Installer-PawnIO
         if ($script:PC) { $relancer = $true }   # le module était déjà chargé sans le pilote : il faut redémarrer l'appli
     }
-    if ($relancer) {
-        Start-Process 'powershell.exe' -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`""
-        $win.Close()
-        return
-    }
+    if ($relancer) { Relancer-Appli; return }
     Statut 'Chargement des capteurs…'
     Init-Capteurs
 }
@@ -793,7 +848,7 @@ function Installer-ModuleCapteurs {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Diagnostic PC 9.0" Width="1250" Height="800" MinWidth="950" MinHeight="600"
+        Title="Diagnostic PC 10.0" Width="1250" Height="800" MinWidth="950" MinHeight="600"
         Background="{DynamicResource fond}" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
   <Window.Resources>
     <Style TargetType="ListBoxItem">
@@ -881,7 +936,7 @@ function Installer-ModuleCapteurs {
     <Border Background="{DynamicResource panneau}" BorderBrush="{DynamicResource bord}" BorderThickness="0,0,1,0">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top" Margin="22,24,20,18">
-          <TextBlock Text="🔍 Diagnostic PC" Foreground="{DynamicResource txt}" FontSize="21" FontWeight="Bold"/>
+          <TextBlock x:Name="TxtMarque" Text="🔍 Diagnostic PC" Foreground="{DynamicResource txt}" FontSize="21" FontWeight="Bold"/>
           <TextBlock x:Name="TxtPc" Foreground="{DynamicResource doux}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Margin="14,8,14,16">
@@ -915,18 +970,13 @@ $win = [Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x
 $Menu = $win.FindName('Menu'); $Contenu = $win.FindName('Contenu'); $Zone = $win.FindName('Zone')
 $TxtTitre = $win.FindName('TxtTitre'); $TxtStatut = $win.FindName('TxtStatut'); $TxtPc = $win.FindName('TxtPc')
 $BtnExport = $win.FindName('BtnExport'); $BtnRescan = $win.FindName('BtnRescan'); $BtnRam = $win.FindName('BtnRam'); $BtnCopier = $win.FindName('BtnCopier')
+foreach ($bt in $BtnExport, $BtnCopier, $BtnRescan, $BtnRam) { $bt.Content = T $bt.Content }
+$win.Title = "$(T 'Diagnostic PC') $Version"; $win.FindName('TxtMarque').Text = "🔍 $(T 'Diagnostic PC')"
 
 $Conv = New-Object System.Windows.Media.BrushConverter
 function Br($hex) { $Conv.ConvertFromString($hex) }
 # Charte : noir et blanc. Bleu ou violet au choix, seulement sur les boutons et la courbe.
 $C = @{}
-$FichierReglages = Join-Path $DossRap 'reglages.json'
-$script:Reglages = @{ Theme = 'pc'; Couleur = 'noir' }
-if (Test-Path $FichierReglages) {
-    $lu = try { [IO.File]::ReadAllText($FichierReglages) | ConvertFrom-Json } catch { $null }
-    if ($lu.Theme -in 'pc', 'sombre', 'clair') { $script:Reglages.Theme = $lu.Theme }
-    if ($lu.Couleur -in 'noir', 'bleu', 'violet') { $script:Reglages.Couleur = $lu.Couleur }
-}
 function Appliquer-Theme {
     $clair = $script:Reglages.Theme -eq 'clair'
     if ($script:Reglages.Theme -eq 'pc') { $clair = (Get-ItemProperty 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize').AppsUseLightTheme -eq 1 }
@@ -946,19 +996,20 @@ function Appliquer-Theme {
 function Changer-Reglage($cle, $valeur) {
     $script:Reglages[$cle] = $valeur
     [IO.File]::WriteAllText($FichierReglages, ($script:Reglages | ConvertTo-Json))
+    if ($cle -eq 'Langue') { Relancer-Appli; return }
     Appliquer-Theme
     Afficher-Page $Menu.SelectedItem
 }
 Appliquer-Theme
 
 function Statut($t) {
-    $TxtStatut.Text = $t
+    $TxtStatut.Text = T $t
     $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::Background)
 }
 
 function TB($texte, $taille = 14, $coul = $C.txt, $gras = $false) {
     $t = New-Object Windows.Controls.TextBlock
-    $t.Text = $texte; $t.FontSize = $taille; $t.Foreground = $coul; $t.TextWrapping = 'Wrap'
+    $t.Text = T $texte; $t.FontSize = $taille; $t.Foreground = $coul; $t.TextWrapping = 'Wrap'
     if ($gras) { $t.FontWeight = 'SemiBold' }
     $t
 }
@@ -1040,7 +1091,7 @@ function Rendu-Table($parent, $rows) {
 }
 function Bouton($texte, $action, $style = 'Act') {
     $b = New-Object Windows.Controls.Button
-    $b.Content = $texte; $b.Style = $win.FindResource($style); $b.HorizontalAlignment = 'Left'; $b.Margin = '0,10,10,0'
+    $b.Content = T $texte; $b.Style = $win.FindResource($style); $b.HorizontalAlignment = 'Left'; $b.Margin = '0,10,10,0'
     $b.Add_Click($action)
     $b
 }
@@ -1064,7 +1115,7 @@ function Tuile($parent, $cle, $titre) {
 }
 function Maj-Tuile($cle, $valTxt, $sub, $pct, $coul) {
     $t = $script:LiveTuiles[$cle]; if (-not $t) { return }
-    $t.Val.Text = $valTxt; $t.Sub.Text = $sub
+    $t.Val.Text = T $valTxt; $t.Sub.Text = T $sub
     $t.Bar.Value = [math]::Max(0, [math]::Min(100, $pct)); $t.Bar.Foreground = $coul; $t.Val.Foreground = $coul
 }
 
@@ -1115,8 +1166,8 @@ function Maj-Live {
             if ($null -eq $s.Value) { $e.Val.Text = '-'; continue }
             $type = [string]$s.SensorType
             $v = [double]$s.Value
-            $e.Val.Text = Format-Capteur $type $v
-            if ($null -ne $s.Min -and $null -ne $s.Max) { $e.MinMax.Text = "min $(Format-Capteur $type $s.Min) · max $(Format-Capteur $type $s.Max)" }
+            $e.Val.Text = T (Format-Capteur $type $v)
+            if ($null -ne $s.Min -and $null -ne $s.Max) { $e.MinMax.Text = "min $(T (Format-Capteur $type $s.Min)) · max $(T (Format-Capteur $type $s.Max))" }
             $coul = $C.txt
             if ($type -eq 'Temperature') { $coul = if ($v -ge 90) { $C.rouge } elseif ($v -ge 75) { $C.orange } else { $C.vert } }
             $e.Val.Foreground = $coul
@@ -1207,10 +1258,10 @@ function Actions-Pilotes {
         try { Start-Process 'ms-settings:windowsupdate-optionalupdates' } catch { }
     }))
     [void]$sp.Children.Add((Bouton '⟳  Lancer maintenant la recherche Windows Update' {
-        $r = [System.Windows.MessageBox]::Show("Windows va chercher et installer les mises à jour disponibles, pilotes compris, en arrière-plan. Le PC peut redémarrer selon les mises à jour.`n`nContinuer ?", 'Diagnostic PC', 'YesNo', 'Question')
+        $r = Demander ("Windows va chercher et installer les mises à jour disponibles, pilotes compris, en arrière-plan. Le PC peut redémarrer selon les mises à jour.`n`nContinuer ?")
         if ($r -eq 'Yes') {
             try { Start-Process 'UsoClient.exe' -ArgumentList 'StartScan' -WindowStyle Hidden; Statut 'Recherche Windows Update lancée. Elle tourne en arrière-plan.' }
-            catch { [System.Windows.MessageBox]::Show("Impossible de lancer la recherche : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null }
+            catch { Informer "Impossible de lancer la recherche : $($_.Exception.Message)" }
         }
     }))
     [void]$sp.Children.Add((Bouton '🛠  Réanalyser le matériel' {
@@ -1242,7 +1293,48 @@ function Page-Checklist {
 }
 
 # =====================================================================
-#  OUTILS : refroidissement, connexion, apparence
+#  TRAVAIL EN ARRIÈRE-PLAN : la fenêtre reste fluide pendant l'analyse et les tests
+# =====================================================================
+# Fonctions sans interface, copiées dans l'arrière-plan. « Statut » y est remplacé par une boîte aux lettres.
+$FonctionsFond = 'Taille', 'OK', 'Warn', 'Bad', 'Pct', 'PctBon', 'Txt', 'KVB', 'TabB', 'TxtB', 'Alerte', 'Ligne-Etat', 'Grouper-Plantages',
+    'Comparer-Mesures', 'Suivre-Evolution', 'Scan-Tout', 'Mesurer-Ping', 'Ligne-Ping', 'Mesurer-Connexion', 'Mesurer-Disque', 'Juger-Disque'
+$script:Fond = $null
+function Demarrer-Fond([string]$commande, [scriptblock]$fin) {
+    if ($script:Fond) { return $false }
+    $partage = [hashtable]::Synchronized(@{ Statut = '' })
+    $vars = @{ NomsPages = $NomsPages; DossRap = $DossRap; FichierLog = $FichierLog; Partage = $partage }
+    foreach ($v in Get-Variable -Name 'P_*') { $vars[$v.Name] = $v.Value }
+    $code = "param(`$vars)`nforeach (`$k in `$vars.Keys) { Set-Variable -Name `$k -Value `$vars[`$k] -Scope Global }`n" +
+        "`$ErrorActionPreference = 'SilentlyContinue'; `$ProgressPreference = 'SilentlyContinue'`n" +
+        "`$script:Pages = [ordered]@{}; `$script:Alertes = New-Object System.Collections.ArrayList`n" +
+        "function Statut(`$t) { `$Partage.Statut = `$t }`n"
+    foreach ($f in $FonctionsFond) { $code += "function $f {`n$((Get-Command $f -CommandType Function).Definition)`n}`n" }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript($code, $false).AddArgument($vars)
+    [void]$ps.AddStatement().AddScript($commande, $false)
+    $script:Fond = @{ PS = $ps; RS = $rs; H = $ps.BeginInvoke(); Partage = $partage; Fin = $fin; Vu = '' }
+    $timerFond.Start()
+    $true
+}
+function Suivre-Fond {
+    $f = $script:Fond
+    if (-not $f) { $timerFond.Stop(); return }
+    $t = $f.Partage.Statut
+    if ($t -and $t -ne $f.Vu) { $f.Vu = $t; $TxtStatut.Text = T $t; if ($script:TxtEtape) { $script:TxtEtape.Text = T $t } }
+    if (-not $f.H.IsCompleted) { return }
+    $timerFond.Stop(); $script:Fond = $null
+    $res = $null
+    try { $res = @($f.PS.EndInvoke($f.H))[-1] } catch { Add-Content $FichierLog "$(Get-Date) Fond : $($_.Exception | Out-String)" }
+    $f.PS.Dispose(); $f.RS.Dispose()
+    try { & $f.Fin $res } catch { Add-Content $FichierLog "$(Get-Date) Fond (fin) : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)" }
+}
+$timerFond = New-Object System.Windows.Threading.DispatcherTimer
+$timerFond.Interval = [TimeSpan]::FromMilliseconds(120)
+$timerFond.Add_Tick({ Suivre-Fond })
+
+# =====================================================================
+#  OUTILS : refroidissement, carte graphique, disque, connexion, apparence
 # =====================================================================
 $script:Stress = $null
 function Bloc-Outils($titre, $rows) {
@@ -1289,7 +1381,7 @@ function Arreter-Stress([switch]$Annule) {
         Ligne-Etat 'Température maximale' 'Info' ('{0:N0} °C' -f $st.Max)
         Juger-Refroidissement $st.Max $st.Trop
     )
-    foreach ($vieux in @($script:Alertes | Where-Object { $_.Msg -like 'Refroidissement*' })) { $script:Alertes.Remove($vieux) }
+    Retirer-Alerte 'Refroidissement*'
     if ($st.Trop) { Alerte 'rouge' ('Refroidissement insuffisant : {0:N0} °C en plein effort.' -f $st.Max) }
     elseif ($st.Max -ge 90) { Alerte 'orange' ('Refroidissement un peu juste : {0:N0} °C en plein effort.' -f $st.Max) }
 }
@@ -1324,7 +1416,7 @@ function Ligne-Ping($nom, $m, $limite) {
     $txt = '{0:N0} ms, variation {1:N0} ms, {2:N0} % de perte' -f $m.Moyenne, [double]$m.Gigue, $m.Perte
     Ligne-Etat $nom $(if ($m.Perte -ge 10) { 'Bad' } elseif ($m.Perte -gt 0 -or $m.Moyenne -gt $limite) { 'Warn' } else { 'OK' }) $txt
 }
-function Tester-Connexion {
+function Mesurer-Connexion {
     $box = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4DefaultGateway.NextHop | Select-Object -First 1
     $rows = @()
     if ($box) { $mb = Mesurer-Ping $box; $rows += Ligne-Ping 'PC vers la box' $mb 15 } else { $rows += Ligne-Etat 'PC vers la box' 'Bad' 'Aucune box trouvée' }
@@ -1334,8 +1426,134 @@ function Tester-Connexion {
     catch { $rows += Ligne-Etat 'Recherche d''un site (DNS)' 'Bad' 'Échec : le site n''a pas été trouvé' }
     if ($box -and $mb.Perte -lt 100 -and ($mb.Perte -gt 0 -or $mb.Moyenne -gt 15)) { $rows += Ligne-Etat 'Conseil' 'Info' 'Le souci est entre le PC et la box : essaie un câble ou rapproche-toi du Wi-Fi.' }
     elseif ($box -and $mb.Perte -eq 0 -and $mi.Perte -gt 0 -and $mi.Perte -lt 100) { $rows += Ligne-Etat 'Conseil' 'Info' 'La box répond bien : le souci vient plutôt de la ligne ou de l''opérateur. Redémarre la box.' }
-    Bloc-Outils 'Résultat du test de connexion' $rows
-    Statut 'Test de connexion terminé.'
+    , $rows
+}
+# ---------- Disque : fichier temporaire lu et écrit sans le cache de Windows, effacé tout seul à la fermeture
+function Mesurer-Disque([string]$dossier = $env:TEMP, [int]$mo = 512) {
+    if (-not ('DiagDisque' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Diagnostics; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class DiagDisque {
+  [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern SafeFileHandle CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);
+  [DllImport("kernel32", SetLastError=true)] static extern bool ReadFile(SafeFileHandle h, IntPtr b, int n, out int lu, IntPtr o);
+  [DllImport("kernel32", SetLastError=true)] static extern bool WriteFile(SafeFileHandle h, IntPtr b, int n, out int ecrit, IntPtr o);
+  [DllImport("kernel32", SetLastError=true)] static extern bool SetFilePointerEx(SafeFileHandle h, long d, IntPtr r, uint m);
+  [DllImport("kernel32")] static extern IntPtr VirtualAlloc(IntPtr a, UIntPtr n, uint t, uint p);
+  [DllImport("kernel32")] static extern bool VirtualFree(IntPtr a, UIntPtr n, uint t);
+  static void V(bool ok) { if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); }
+  const int Bloc = 8 << 20;
+  public class Test : IDisposable {
+    SafeFileHandle h; IntPtr buf; long taille;
+    public Test(string chemin) {
+      // NO_BUFFERING | WRITE_THROUGH | DELETE_ON_CLOSE, fichier neuf uniquement
+      h = CreateFileW(chemin, 0xC0010000, 0, IntPtr.Zero, 1, 0x20000000 | 0x80000000 | 0x04000000, IntPtr.Zero);
+      V(!h.IsInvalid);
+      buf = VirtualAlloc(IntPtr.Zero, (UIntPtr)Bloc, 0x3000, 4);
+      byte[] r = new byte[Bloc]; new Random().NextBytes(r); Marshal.Copy(r, 0, buf, Bloc);
+    }
+    public double Ecrire(int mo, int maxMs) {
+      var c = Stopwatch.StartNew(); int n; long but = (long)mo << 20;
+      while (taille < but && (c.ElapsedMilliseconds < maxMs || taille == 0)) { V(WriteFile(h, buf, Bloc, out n, IntPtr.Zero)); taille += n; }
+      return taille / 1e6 / c.Elapsed.TotalSeconds;
+    }
+    public double Lire(int maxMs) {
+      V(SetFilePointerEx(h, 0, IntPtr.Zero, 0)); var c = Stopwatch.StartNew(); int n; long lu = 0;
+      while (lu < taille && (c.ElapsedMilliseconds < maxMs || lu == 0)) { V(ReadFile(h, buf, Bloc, out n, IntPtr.Zero)); if (n == 0) break; lu += n; }
+      return lu / 1e6 / c.Elapsed.TotalSeconds;
+    }
+    public double Petits(int maxMs) {
+      var al = new Random(); var c = Stopwatch.StartNew(); int n; long nb = 0, places = taille / 4096;
+      while (c.ElapsedMilliseconds < maxMs) { V(SetFilePointerEx(h, (long)(al.NextDouble() * places) * 4096, IntPtr.Zero, 0)); V(ReadFile(h, buf, 4096, out n, IntPtr.Zero)); nb++; }
+      return nb * 4096 / 1e6 / c.Elapsed.TotalSeconds;
+    }
+    public void Dispose() { h.Dispose(); if (buf != IntPtr.Zero) { VirtualFree(buf, UIntPtr.Zero, 0x8000); buf = IntPtr.Zero; } }
+  }
+}
+'@
+    }
+    $lettre = [IO.Path]::GetPathRoot($dossier).TrimEnd('\')
+    if ((Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$lettre'").FreeSpace -lt 2GB) { return @{ Erreur = 'Pas assez de place : il faut 2 Go libres.' } }
+    $test = $null
+    try {
+        $test = New-Object DiagDisque+Test (Join-Path $dossier "diagnostic-pc-$([guid]::NewGuid().ToString('N')).tmp") -ErrorAction Stop
+        Statut 'Test du disque : écriture…'; $ec = $test.Ecrire($mo, 12000)
+        Statut 'Test du disque : lecture…'; $le = $test.Lire(12000)
+        Statut 'Test du disque : petits fichiers…'; $pe = $test.Petits(3000)
+        return @{ Ecriture = $ec; Lecture = $le; Petits = $pe }
+    } catch {
+        Add-Content $FichierLog "$(Get-Date) Disque : $($_.Exception | Out-String)"
+        return @{ Erreur = 'Le test du disque a échoué.' }
+    } finally { if ($test) { $test.Dispose() } }
+}
+function Juger-Disque($m) {
+    if (-not $m -or $m.Erreur) { return Ligne-Etat 'Verdict' 'Warn' $(if ($m.Erreur) { $m.Erreur } else { 'Le test du disque a échoué.' }) }
+    Ligne-Etat 'Lecture' 'Info' ('{0:N0} Mo/s' -f $m.Lecture)
+    Ligne-Etat 'Écriture' 'Info' ('{0:N0} Mo/s' -f $m.Ecriture)
+    Ligne-Etat 'Petits fichiers' 'Info' ('{0:N1} Mo/s' -f $m.Petits)
+    if ($m.Lecture -ge 1500) { Ligne-Etat 'Verdict' 'OK' 'Très rapide (niveau SSD NVMe)' }
+    elseif ($m.Lecture -ge 300) { Ligne-Etat 'Verdict' 'OK' 'Rapide (niveau SSD)' }
+    elseif ($m.Lecture -ge 60) { Ligne-Etat 'Verdict' 'Info' 'Normal pour un disque dur, lent pour un SSD' }
+    else { Ligne-Etat 'Verdict' 'Warn' 'Lent' }
+}
+function Finir-Disque($m) {
+    Bloc-Outils 'Résultat du test du disque' (Juger-Disque $m)
+    Retirer-Alerte 'Disque lent*'
+    if ($m -and -not $m.Erreur -and $m.Lecture -lt 60) { Alerte 'orange' ('Disque lent : {0:N0} Mo/s en lecture.' -f $m.Lecture) }
+    Statut 'Test du disque terminé.'
+}
+function Retirer-Alerte($motif) { foreach ($vieux in @($script:Alertes | Where-Object { $_.Msg -like $motif })) { $script:Alertes.Remove($vieux) } }
+
+# ---------- Carte graphique : une page du navigateur la fait travailler, l'appli surveille la température
+$script:TestGpu = $null
+$PageGpu = Join-Path $Racine 'outils\gpu.html'
+function Temp-GpuMax { $l = @(Capteurs 'Temperature' | Where-Object { $_.HwType -like 'Gpu*' }); if ($l.Count) { ($l | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum } else { $null } }
+function Charge-Gpu { $l = @(Capteurs 'Load' | Where-Object { $_.HwType -like 'Gpu*' -and $_.S.Name -match 'Core|3D' }); if ($l.Count) { ($l | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum } else { $null } }
+function Ecrire-EtatGpu($temp, $reste, [bool]$fini) {
+    $heure = [long]([DateTime]::UtcNow - [DateTime]'1970-01-01').TotalMilliseconds
+    $j = @{ heure = $heure; temp = $temp; reste = $reste; fini = $fini; langue = $script:Langue } | ConvertTo-Json -Compress
+    try { [IO.File]::WriteAllText((Join-Path $DossRap 'gpu-etat.js'), "recevoir($j);") } catch { }
+}
+function Demarrer-TestGpu([int]$secondes = 60) {
+    $t0 = Temp-GpuMax
+    if ($script:TestGpu -or $null -eq $t0) { return }
+    # Les 10 premières secondes servent à ouvrir la page
+    $script:TestGpu = @{ Fin = [DateTime]::UtcNow.AddSeconds($secondes + 10); Debut = $t0; Max = $t0; Charge = 0.0; ChargeLue = $false; Duree = $secondes; Effort = 0.0; Vu = [DateTime]::UtcNow }
+    Ecrire-EtatGpu $t0 $secondes $false
+}
+function Arreter-TestGpu([switch]$Annule, [bool]$Trop = $false) {
+    if (-not $script:TestGpu) { return }
+    $g = $script:TestGpu; $script:TestGpu = $null
+    Ecrire-EtatGpu $g.Max 0 $true
+    if ($Annule) { return }
+    $rows = @(
+        Ligne-Etat 'Température au départ' 'Info' ('{0:N0} °C' -f $g.Debut)
+        Ligne-Etat 'Température maximale' 'Info' ('{0:N0} °C' -f $g.Max)
+    )
+    if ($g.ChargeLue) { $rows += Ligne-Etat 'Travail maximal' 'Info' ('{0:N0} %' -f $g.Charge) }
+    Retirer-Alerte 'Carte graphique * chaude*'
+    if ($Trop) { $rows += Ligne-Etat 'Verdict' 'Bad' 'Trop chaud : test arrêté par sécurité'; Alerte 'rouge' ('Carte graphique trop chaude : {0:N0} °C en plein effort.' -f $g.Max) }
+    elseif ($g.ChargeLue -and $g.Effort -lt $g.Duree / 2) { $rows += Ligne-Etat 'Verdict' 'Warn' 'Test non valable : la carte graphique n''a pas assez travaillé. Garde la page du test visible et recommence.' }
+    elseif ($g.Max -ge 83) { $rows += Ligne-Etat 'Verdict' 'Warn' 'Chaud en plein effort'; Alerte 'orange' ('Carte graphique un peu chaude : {0:N0} °C en plein effort.' -f $g.Max) }
+    else { $rows += Ligne-Etat 'Verdict' 'OK' $(if ($g.Max -ge 75) { 'Correct' } else { 'Très bon' }) }
+    Bloc-Outils 'Résultat du test de la carte graphique' $rows
+}
+function Suivre-TestGpu {
+    if (-not $script:TestGpu) { return }
+    $g = $script:TestGpu
+    Lire-Capteurs -Update | Out-Null
+    $tg = Temp-GpuMax; $ch = Charge-Gpu
+    $la = [DateTime]::UtcNow; $pas = ($la - $g.Vu).TotalSeconds; $g.Vu = $la
+    if ($null -ne $ch) { $g.ChargeLue = $true; if ($ch -ge 50) { $g.Effort += $pas }; if ($ch -gt $g.Charge) { $g.Charge = $ch } }
+    if ($null -ne $tg -and $tg -gt $g.Max) { $g.Max = $tg }
+    $reste = [math]::Max(0, ($g.Fin - [DateTime]::UtcNow).TotalSeconds)
+    if ($null -eq $tg) { Arreter-TestGpu -Annule }
+    elseif ($tg -ge 88) { Arreter-TestGpu -Trop $true }
+    elseif ($reste -le 0) { Arreter-TestGpu }
+    if ($script:TestGpu) { Ecrire-EtatGpu $tg $reste $false; Statut ('Test de la carte graphique : {0:N0} °C, encore {1:N0} s' -f $tg, $reste) }
+    else {
+        Statut $(if ($null -eq $tg) { 'Test arrêté : la température n''est plus lue.' } else { 'Test de la carte graphique terminé.' })
+        if ($Menu.SelectedItem -eq $P_Outils) { Afficher-Page $P_Outils }
+    }
 }
 function Page-Outils {
     trap { Add-Content $FichierLog "$(Get-Date) Outils : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
@@ -1343,21 +1561,39 @@ function Page-Outils {
     [void]$sp.Children.Add((TB 'Fait travailler le processeur à fond et regarde s''il reste au frais. Le test s''arrête tout seul à 95 °C. Ferme d''abord tes jeux et tes logiciels.' 13.5 $C.doux))
     if ($script:Stress) { [void]$sp.Children.Add((Bouton '■  Arrêter le test' { Arreter-Stress -Annule; Statut 'Test arrêté.'; Afficher-Page $P_Outils })) }
     elseif ($null -eq (Temp-Cpu)) { [void]$sp.Children.Add((Bandeau 'orange' '⚠ La température du processeur n''est pas lue sur ce PC, donc le test est bloqué.' 'Active les capteurs dans la page « Ventilos & températures ».')) }
-    else { [void]$sp.Children.Add((Bouton '▶  Lancer le test' { Restaurer-Ventilos; Demarrer-Stress 60; Afficher-Page $P_Outils } 'Prim')) }
+    elseif (-not $script:TestGpu) { [void]$sp.Children.Add((Bouton '▶  Lancer le test' { Restaurer-Ventilos; Demarrer-Stress 60; Afficher-Page $P_Outils } 'Prim')) }
+
+    if (Test-Path $PageGpu) {
+        $sp = Carte '🎮 Test de la carte graphique (1 minute)'
+        [void]$sp.Children.Add((TB 'Ouvre une page dans ton navigateur qui fait travailler la carte graphique à fond. Garde cette page visible. Le test s''arrête tout seul à 88 °C.' 13.5 $C.doux))
+        if ($script:TestGpu) { [void]$sp.Children.Add((Bouton '■  Arrêter le test' { Arreter-TestGpu -Annule; Statut 'Test arrêté.'; Afficher-Page $P_Outils })) }
+        elseif ($null -eq (Temp-GpuMax)) { [void]$sp.Children.Add((Bandeau 'orange' '⚠ La température de la carte graphique n''est pas lue sur ce PC, donc le test est bloqué.' 'Active les capteurs dans la page « Ventilos & températures ».')) }
+        elseif (-not $script:Stress) {
+            # explorer.exe ouvre la page sans les droits administrateur de l'appli
+            [void]$sp.Children.Add((Bouton '▶  Lancer le test' { Restaurer-Ventilos; Demarrer-TestGpu 60; Start-Process 'explorer.exe' "`"$PageGpu`""; Afficher-Page $P_Outils } 'Prim'))
+        }
+    }
+
+    $sp = Carte '💾 Test des disques (30 secondes)'
+    [void]$sp.Children.Add((TB 'Mesure la vitesse du disque de Windows avec un fichier temporaire de 512 Mo, effacé à la fin. Ferme d''abord les téléchargements et les jeux.' 13.5 $C.doux))
+    $bd = Bouton $(if ($script:Fond) { 'Test en cours…' } else { '▶  Tester le disque' }) { if (Demarrer-Fond 'Mesurer-Disque' { param($m) Finir-Disque $m; Afficher-Page $Menu.SelectedItem }) { Afficher-Page $P_Outils } } 'Prim'
+    $bd.IsEnabled = -not $script:Fond; [void]$sp.Children.Add($bd)
 
     $sp = Carte '🌐 Test de connexion (10 secondes)'
     [void]$sp.Children.Add((TB 'Montre si les coupures ou les lags viennent du Wi-Fi, de la box ou d''internet. Envoie quelques petits signaux à ta box et au serveur public 1.1.1.1.' 13.5 $C.doux))
-    [void]$sp.Children.Add((Bouton '▶  Tester la connexion' { $this.IsEnabled = $false; Tester-Connexion; Afficher-Page $P_Outils } 'Prim'))
+    $bc = Bouton $(if ($script:Fond) { 'Test en cours…' } else { '▶  Tester la connexion' }) { if (Demarrer-Fond 'Mesurer-Connexion' { param($rows) Bloc-Outils 'Résultat du test de connexion' $rows; Statut 'Test de connexion terminé.'; Afficher-Page $Menu.SelectedItem }) { Afficher-Page $P_Outils } } 'Prim'
+    $bc.IsEnabled = -not $script:Fond; [void]$sp.Children.Add($bc)
 
-    $sp = Carte '🎨 Apparence'
+    $sp = Carte '🎨 Apparence et langue'
     foreach ($choix in @(
         @{ Titre = 'Thème'; Cle = 'Theme'; Opts = @(@('pc', 'Comme le PC'), @('sombre', 'Sombre'), @('clair', 'Clair')) },
-        @{ Titre = 'Couleur des boutons et de la courbe'; Cle = 'Couleur'; Opts = @(@('noir', 'Noir et blanc'), @('bleu', 'Bleu'), @('violet', 'Violet')) })) {
+        @{ Titre = 'Couleur des boutons et de la courbe'; Cle = 'Couleur'; Opts = @(@('noir', 'Noir et blanc'), @('bleu', 'Bleu'), @('violet', 'Violet')) },
+        @{ Titre = 'Langue (l''appli redémarre)'; Cle = 'Langue'; Opts = @(@('pc', 'Comme le PC'), @('fr', 'Français'), @('en', 'English')) })) {
         $lib = TB $choix.Titre 13 $C.doux; $lib.Margin = '0,6,0,0'; [void]$sp.Children.Add($lib)
         $ligne = New-Object Windows.Controls.StackPanel; $ligne.Orientation = 'Horizontal'
         foreach ($o in $choix.Opts) {
             $actif = $script:Reglages[$choix.Cle] -eq $o[0]
-            $bt = Bouton $(if ($actif) { "✓  $($o[1])" } else { $o[1] }) { Changer-Reglage $this.Tag[0] $this.Tag[1] } $(if ($actif) { 'Prim' } else { 'Act' })
+            $bt = Bouton $(if ($actif) { "✓  $(T $o[1])" } else { $o[1] }) { Changer-Reglage $this.Tag[0] $this.Tag[1] } $(if ($actif) { 'Prim' } else { 'Act' })
             $bt.Tag = @($choix.Cle, $o[0]); $bt.Margin = '0,6,8,4'
             [void]$ligne.Children.Add($bt)
         }
@@ -1370,6 +1606,7 @@ function Texte-Resume {
     $lignes = @("Diagnostic PC du $(Get-Date -Format 'dd/MM/yyyy') : $($ver.Titre) ($($ver.Detail))", "PC : $($script:InfoPC)")
     foreach ($k in $comp.Keys) { $lignes += "$k : $($comp[$k])" }
     foreach ($a in $script:Alertes) { $lignes += "- $($a.Msg)" }
+    $lignes = $lignes | ForEach-Object { T $_ }
     $ancien = $script:Masquer; $script:Masquer = $true
     $txt = Masquer-Noms ($lignes -join "`r`n")
     $script:Masquer = $ancien
@@ -1443,7 +1680,7 @@ function Page-Live {
                 Statut $(if ($script:PC) { 'Capteurs chargés. Mise à jour toutes les 1,5 seconde.' } else { "Capteurs non chargés : $($script:ErreurLHM)" })
                 Afficher-Page $P_Live
             } catch {
-                [System.Windows.MessageBox]::Show("Impossible d'activer les capteurs : $($_.Exception.Message)`n`nVérifie la connexion internet (nécessaire la 1re fois).", 'Diagnostic PC') | Out-Null
+                Informer "Impossible d'activer les capteurs : $($_.Exception.Message)`n`nVérifie la connexion internet (nécessaire la 1re fois)."
                 $this.IsEnabled = $true
             }
         }))
@@ -1466,7 +1703,7 @@ function Page-Live {
     $cg = Carte '📈 Courbe (environ 5 dernières minutes)'
     $leg = New-Object Windows.Controls.StackPanel; $leg.Orientation = 'Horizontal'; $leg.Margin = '0,0,0,8'
     foreach ($item in @(@('Température CPU', $C.courbe), @('Température GPU', $C.orange), @('Charge CPU (pointillés)', $C.doux), @('Ventilateur (tr/min)', $C.fan))) {
-        $pt = TB ("● " + $item[0] + "    ") 12.5 $item[1]; [void]$leg.Children.Add($pt)
+        $pt = TB ("● " + (T $item[0]) + "    ") 12.5 $item[1]; [void]$leg.Children.Add($pt)
     }
     [void]$cg.Children.Add($leg)
     $script:Canvas = New-Object Windows.Controls.Canvas
@@ -1492,7 +1729,7 @@ function Page-Live {
             [void]$sp.Children.Add((TB 'Il manque le pilote PawnIO sur ce PC pour lire les ventilateurs.' 14 $C.orange $true))
             [void]$sp.Children.Add((Bouton '🔧  Installer le pilote PawnIO (une fois par PC)' {
                 try { $this.IsEnabled = $false; Activer-Capteurs; Afficher-Page $P_Live }
-                catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null; $this.IsEnabled = $true }
+                catch { Informer "Erreur : $($_.Exception.Message)"; $this.IsEnabled = $true }
             }))
         } elseif ($script:Portable) {
             Aide-HWiNFO $sp
@@ -1527,7 +1764,7 @@ function Page-Live {
             $sl.TickFrequency = 5; $sl.IsSnapToTickEnabled = $true; $sl.VerticalAlignment = 'Center'
             $manuel = [string]$ctl.ControlMode -eq 'Software'
             $sl.Value = $(if ($manuel) { [double]$ctl.SoftwareValue } elseif ($null -ne $x.S.Value) { [double]$x.S.Value } else { 50 })
-            $lbl.Text = $(if ($manuel) { '{0:N0} % (manuel)' -f $ctl.SoftwareValue } else { 'Auto' })
+            $lbl.Text = T $(if ($manuel) { '{0:N0} % (manuel)' -f $ctl.SoftwareValue } else { 'Auto' })
             $lbl.Foreground = $(if ($manuel) { $C.acc } else { $C.vert })
             $tag = @{ Ctrl = $ctl; Lbl = $lbl; Id = $x.S.Identifier.ToString() }
             $sl.Tag = $tag
@@ -1588,7 +1825,7 @@ function Masquer-Noms([string]$s) {
     $s
 }
 function Valeur-Export($cle, $v) { if ($script:Masquer -and $cle -match $InfosPrivees -and (Txt $v) -ne '-') { '[masqué]' } else { $v } }
-function E($s) { [System.Net.WebUtility]::HtmlEncode((Masquer-Noms ([string]$s))) }
+function E($s) { [System.Net.WebUtility]::HtmlEncode((Masquer-Noms (T ([string]$s)))) }
 function Cell-Html($v) {
     if ($v -is [psobject] -and $v.PSObject.Properties['__pct']) {
         $c = if ($v.Bon) { if ($v.__pct -le 20) { 'rouge' } elseif ($v.__pct -le 50) { 'orange' } else { 'vert' } } elseif ($v.__pct -ge 90) { 'rouge' } elseif ($v.__pct -ge 75) { 'orange' } else { 'vert' }
@@ -1603,8 +1840,8 @@ function Exporter-Html([switch]$Partage) {
     trap { Add-Content $FichierLog "$(Get-Date) Export : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
     Statut 'Création du rapport…'
     $h = New-Object System.Text.StringBuilder
-    $al = if ($script:Alertes.Count) { ($script:Alertes | ForEach-Object { "<div class=""alerte $($_.Niveau)"">$(E $_.Msg)$(if (Conseil $_.Msg) { "<br><small>👉 $(E (Conseil $_.Msg))</small>" })</div>" }) -join '' } else { '<div class="alerte vert">✅ Aucun problème détecté.</div>' }
-    [void]$h.Append("<section><h2>📋 Bilan : $(E (Verdict).Titre)</h2>$al</section>")
+    $al = if ($script:Alertes.Count) { ($script:Alertes | ForEach-Object { "<div class=""alerte $($_.Niveau)"">$(E $_.Msg)$(if (Conseil $_.Msg) { "<br><small>👉 $(E (Conseil $_.Msg))</small>" })</div>" }) -join '' } else { '<div class="alerte vert">✅ ' + (E 'Aucun problème détecté.') + '</div>' }
+    [void]$h.Append("<section><h2>📋 $(E "Bilan : $((Verdict).Titre)")</h2>$al</section>")
     foreach ($nom in $NomsPages) {
         $blocs = $script:Pages[$nom]
         $extra = ''
@@ -1613,7 +1850,7 @@ function Exporter-Html([switch]$Partage) {
             $rows = foreach ($t in 'Fan', 'Temperature', 'Control', 'Load', 'Clock', 'Power', 'Voltage') {
                 foreach ($x in Capteurs $t) { "<tr><td>$(E $t)</td><td>$(E $x.Hw)</td><td>$(E $x.S.Name)</td><td>$(E (Format-Capteur $t ([double]$x.S.Value)))</td></tr>" }
             }
-            $extra = "<table><tr><th>Type</th><th>Composant</th><th>Capteur</th><th>Valeur</th></tr>$($rows -join '')</table>"
+            $extra = "<table><tr><th>$(E 'Type')</th><th>$(E 'Composant')</th><th>$(E 'Capteur')</th><th>$(E 'Valeur')</th></tr>$($rows -join '')</table>"
         }
         if (-not $blocs.Count -and -not $extra) { continue }
         [void]$h.Append("<section><h2>$(E $nom)</h2>$extra")
@@ -1623,7 +1860,7 @@ function Exporter-Html([switch]$Partage) {
                 'kv' { [void]$h.Append('<table class="kv">'); foreach ($k in $b.Data.Keys) { [void]$h.Append("<tr><th>$(E $k)</th><td>$(Cell-Html (Valeur-Export $k $b.Data[$k]))</td></tr>") }; [void]$h.Append('</table>') }
                 'txt' { [void]$h.Append("<p>$(Cell-Html $b.Data)</p>") }
                 'table' {
-                    $rows = @($b.Data); if (-not $rows.Count) { [void]$h.Append('<p class="vide">Rien de détecté.</p>'); break }
+                    $rows = @($b.Data); if (-not $rows.Count) { [void]$h.Append("<p class='vide'>$(E 'Rien de détecté.')</p>"); break }
                     $cols = $rows[0].PSObject.Properties.Name
                     [void]$h.Append('<div class="scroll"><table><tr>' + (($cols | ForEach-Object { "<th>$(E $_)</th>" }) -join '') + '</tr>')
                     foreach ($r in $rows) { [void]$h.Append('<tr>' + (($cols | ForEach-Object { "<td>$(Cell-Html (Valeur-Export $_ $r.$_))</td>" }) -join '') + '</tr>') }
@@ -1634,7 +1871,7 @@ function Exporter-Html([switch]$Partage) {
         [void]$h.Append('</section>')
     }
     $css = 'body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#09090b;color:#fafafa}header{padding:26px 32px;background:#09090b;border-bottom:1px solid #27272a}header h1{margin:0}header p{margin:4px 0 0;color:#a1a1aa}main{max-width:1150px;margin:auto;padding:24px}section{background:#111113;border:1px solid #27272a;border-radius:12px;padding:16px 22px;margin-bottom:16px}h2{margin:0 0 8px}h3{color:#fafafa;font-size:14px;margin:16px 0 6px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #27272a}th{color:#a1a1aa}.kv th{width:240px}.scroll{overflow-x:auto}.barre{position:relative;background:#27272a;border-radius:6px;height:18px;max-width:340px}.rempli{height:100%;border-radius:6px}.rempli.vert{background:#2f9e5f}.rempli.orange{background:#c98a1b}.rempli.rouge{background:#c23b3b}.barre span{position:absolute;inset:0;text-align:center;font-size:12px;line-height:18px}.tvert{color:#22c55e}.torange{color:#eab308}.trouge{color:#ef4444}.alerte{padding:9px 14px;border-radius:8px;margin-bottom:6px}.alerte.vert{background:#052e16}.alerte.orange{background:#422006}.alerte.rouge{background:#450a0a}.vide{color:#a1a1aa}@media print{body,header,section{background:#fff!important;color:#000!important}.alerte{border:1px solid #999;background:#fff!important}}'
-    $html = "<!DOCTYPE html><html lang=""fr""><head><meta charset=""utf-8""><title>Diagnostic $(E $env:COMPUTERNAME)</title><style>$css</style></head><body><header><h1>🔍 Diagnostic de $(E $env:COMPUTERNAME)</h1><p>$(E $script:InfoPC) · $(Get-Date -Format 'dd/MM/yyyy HH:mm')</p></header><main>$($h.ToString())</main></body></html>"
+    $html = "<!DOCTYPE html><html lang=""$($script:Langue)""><head><meta charset=""utf-8""><title>$(E "Diagnostic $env:COMPUTERNAME")</title><style>$css</style></head><body><header><h1>🔍 $(E "Diagnostic de $env:COMPUTERNAME")</h1><p>$(E $script:InfoPC) · $(Get-Date -Format 'dd/MM/yyyy HH:mm')</p></header><main>$($h.ToString())</main></body></html>"
     $nomRapport = if ($Partage) { 'partage' } else { $env:COMPUTERNAME }
     $f = Join-Path $DossRap ("Diagnostic_{0}_{1}.html" -f $nomRapport, (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
     [System.IO.File]::WriteAllText($f, $html, (New-Object System.Text.UTF8Encoding($true)))
@@ -1648,13 +1885,24 @@ function Exporter-Html([switch]$Partage) {
 #  ÉVÉNEMENTS
 # =====================================================================
 function Lancer-Analyse {
+    if ($script:Fond) { return }
     # Pendant l'analyse, la sécurité des ventilateurs ne tourne pas : on les remet en automatique
-    $timer.Stop(); Arreter-Stress -Annule; Restaurer-Ventilos
+    $timer.Stop(); Arreter-Stress -Annule; Arreter-TestGpu -Annule; Restaurer-Ventilos
     $Menu.Visibility = 'Hidden'; $BtnRescan.IsEnabled = $false; $BtnExport.IsEnabled = $false; $BtnCopier.IsEnabled = $false; $BtnRam.IsEnabled = $false
-    $Contenu.Children.Clear(); $TxtTitre.Text = 'Analyse en cours…'
-    [void]$Contenu.Children.Add((TB 'Analyse complète du PC en cours, ça prend 20 à 40 secondes…' 15 $C.doux))
-    Statut 'Démarrage…'
-    try { Scan-Tout } catch { Add-Content $FichierLog "$(Get-Date) Scan : $($_ | Out-String)" }
+    $script:LiveTuiles = @{}; $script:LiveCapt = @{}; $script:Canvas = $null
+    $Contenu.Children.Clear(); $TxtTitre.Text = T 'Analyse en cours…'
+    $sp = Carte ''
+    [void]$sp.Children.Add((TB 'Analyse complète du PC en cours, ça prend 20 à 40 secondes…' 15 $C.txt))
+    $bar = Barre 0 $C.prim 420; $bar.IsIndeterminate = $true; $bar.HorizontalAlignment = 'Left'; $bar.Margin = '0,14,0,10'; [void]$sp.Children.Add($bar)
+    $script:TxtEtape = TB 'Démarrage…' 13.5 $C.doux; [void]$sp.Children.Add($script:TxtEtape)
+    [void](Demarrer-Fond '$null = Scan-Tout; @{ Pages = $script:Pages; Alertes = $script:Alertes; Portable = $script:Portable; InfoPC = $script:InfoPC }' { param($res) Finir-Analyse $res })
+}
+function Finir-Analyse($res) {
+    $script:TxtEtape = $null
+    if ($res) {
+        $script:Pages = $res.Pages; $script:Alertes = $res.Alertes
+        $script:Portable = $res.Portable; $script:InfoPC = $res.InfoPC
+    }
     # Ventilateurs lus par le BIOS (HP / Dell)
     $script:FansWmi = @{}; Lire-FansWmi; $script:PollWmi = $script:FansWmi.Count -gt 0
     $script:HWiNFOVu = (Lire-FansHWiNFO) -gt 0
@@ -1662,10 +1910,10 @@ function Lancer-Analyse {
     # Proposer l'activation automatique des capteurs si quelque chose manque
     if (-not $script:DemandeFaite -and (-not (Trouver-LibLHM) -or -not (PawnIO-Installe))) {
         $script:DemandeFaite = $true
-        $r = [System.Windows.MessageBox]::Show("Pour afficher la vitesse des ventilateurs et les températures en direct, l'appli doit installer 2 composants gratuits :`n`n• le module capteurs (gardé sur la clé, une seule fois)`n• le pilote PawnIO (petit pilote signé, sur ce PC)`n`nInternet est nécessaire la première fois.`n`nInstaller maintenant ?", 'Diagnostic PC - Capteurs', 'YesNo', 'Question')
+        $r = Demander ("Pour afficher la vitesse des ventilateurs et les températures en direct, l'appli doit installer 2 composants gratuits :`n`n• le module capteurs (gardé sur la clé, une seule fois)`n• le pilote PawnIO (petit pilote signé, sur ce PC)`n`nInternet est nécessaire la première fois.`n`nInstaller maintenant ?") 'Diagnostic PC - Capteurs'
         if ($r -eq 'Yes') {
             try { Activer-Capteurs }
-            catch { [System.Windows.MessageBox]::Show("Installation impossible : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null }
+            catch { Informer "Installation impossible : $($_.Exception.Message)" }
         }
     }
     Statut 'Chargement des capteurs (ventilateurs, températures)…'
@@ -1687,11 +1935,11 @@ $BtnCopier.Add_Click({
 })
 $BtnRescan.Add_Click({ Lancer-Analyse })
 $BtnExport.Add_Click({ try {
-        $r = [System.Windows.MessageBox]::Show("Vas-tu partager ce rapport ?`n`nOUI : je cache les numéros de série, les adresses réseau, le nom du PC et ton nom d'utilisateur.`nNON : rapport complet, à garder pour toi.", 'Exporter le rapport', 'YesNoCancel', 'Question')
+        $r = Demander ("Vas-tu partager ce rapport ?`n`nOUI : je cache les numéros de série, les adresses réseau, le nom du PC et ton nom d'utilisateur.`nNON : rapport complet, à garder pour toi.") 'Exporter le rapport' 'YesNoCancel'
         if ($r -ne 'Cancel') { Exporter-Html -Partage:($r -eq 'Yes') }
-    } catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null } })
+    } catch { Informer "Erreur : $($_.Exception.Message)" } })
 $BtnRam.Add_Click({
-    $r = [System.Windows.MessageBox]::Show("Le test de la RAM de Windows va te proposer de REDÉMARRER le PC.`nLe test dure 10 à 20 minutes, puis le résultat s'affiche au retour sur Windows.`n`nContinuer ?", 'Test de la RAM', 'YesNo', 'Question')
+    $r = Demander ("Le test de la RAM de Windows va te proposer de REDÉMARRER le PC.`nLe test dure 10 à 20 minutes, puis le résultat s'affiche au retour sur Windows.`n`nContinuer ?") 'Test de la RAM'
     if ($r -eq 'Yes') { Start-Process mdsched.exe }
 })
 
@@ -1699,6 +1947,7 @@ $timer = New-Object System.Windows.Threading.DispatcherTimer
 $timer.Interval = [TimeSpan]::FromMilliseconds(1500)
 $timer.Add_Tick({
     if ($script:Stress) { Suivre-Stress }
+    if ($script:TestGpu) { Suivre-TestGpu }
     if ($Menu.SelectedItem -in $P_Accueil, $P_Live) { Maj-Live }
     if ($Menu.SelectedItem -eq $P_Check) {
         $script:TickCk++
@@ -1716,11 +1965,11 @@ $win.Dispatcher.Add_UnhandledException({
 })
 
 $win.Add_ContentRendered({ Lancer-Analyse })
-$win.Add_Closed({ $timer.Stop(); Arreter-Stress -Annule; Restaurer-Ventilos; if ($script:PC) { try { $script:PC.Close() } catch {} } })
+$win.Add_Closed({ $timer.Stop(); $timerFond.Stop(); Arreter-Stress -Annule; Arreter-TestGpu -Annule; Restaurer-Ventilos; if ($script:Fond) { [void]$script:Fond.PS.BeginStop($null, $null) }; if ($script:PC) { try { $script:PC.Close() } catch {} } })
 
 try {
     [void]$win.ShowDialog()
 } catch {
     Add-Content $FichierLog "$(Get-Date) Fatal : $($_ | Out-String)"
-    [System.Windows.Forms.MessageBox]::Show("Erreur : $($_.Exception.Message)`nDétails dans Rapports\erreurs.log", 'Diagnostic PC') | Out-Null
+    [System.Windows.Forms.MessageBox]::Show((T "Erreur : $($_.Exception.Message)`nDétails dans Rapports\erreurs.log"), (T 'Diagnostic PC')) | Out-Null
 }

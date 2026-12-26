@@ -11,8 +11,29 @@ $code = [IO.File]::ReadAllText($source)
 $code = $code -replace '\[void\]\$win\.ShowDialog\(\)', '' -replace '(?m)^    Start-Process \$f\r?$', '    $script:DernierRapport = $f'
 $copie = Join-Path $tmp 'Diagnostic-PC.ps1'
 [IO.File]::WriteAllText($copie, $code, (New-Object Text.UTF8Encoding($true)))
+Copy-Item (Join-Path $PSScriptRoot '..\langues'), (Join-Path $PSScriptRoot '..\outils') $tmp -Recurse
 . $copie
 $ErrorActionPreference = 'SilentlyContinue'   # comme dans l'appli : une info absente n'arrete rien
+$script:Langue = 'fr'; Charger-Langue
+$script:DemandeFaite = $true
+function Attendre([int]$secondes = 120) {
+    # Laisse vivre l'interface et mesure le plus long moment ou elle ne repond pas
+    $fin = (Get-Date).AddSeconds($secondes); $chrono = [Diagnostics.Stopwatch]::StartNew(); $script:Gel = 0; $dernier = 0
+    while ($script:Fond -and (Get-Date) -lt $fin) {
+        $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $la = $chrono.ElapsedMilliseconds; if ($script:Fond -and $la - $dernier -gt $script:Gel) { $script:Gel = $la - $dernier }; $dernier = $la
+        Start-Sleep -Milliseconds 15
+    }
+    -not $script:Fond
+}
+
+# ---- Analyse en arriere-plan
+Lancer-Analyse
+Verifier 'fenetre utilisable pendant l analyse' ($null -ne $script:Fond -and $null -ne $script:TxtEtape)
+$fini = Attendre
+Verifier "analyse en arriere-plan finie, gel maximal $($script:Gel) ms" ($fini -and $script:Gel -lt 700)
+Verifier 'resultats transmis' ($script:Pages[$P_Accueil].Count -ge 3 -and $script:Pages[$P_Check][0].Data.Count -ge 10 -and $script:InfoPC -and $BtnRescan.IsEnabled -and $Menu.Items.Count -eq $NomsPages.Count)
+$timer.Stop()
 
 # ---- Un plantage = une ligne
 $d0 = Get-Date '2026-01-01 10:00'
@@ -78,13 +99,38 @@ Verifier 'arret si temperature perdue' (-not $script:Stress)
 $script:fausse = 52.0
 
 # ---- Connexion
-Tester-Connexion
+$ok = Demarrer-Fond 'Mesurer-Connexion' { param($rows) Bloc-Outils 'Résultat du test de connexion' $rows }
+Verifier 'un seul travail a la fois' ($ok -and -not (Demarrer-Fond '1' { }))
+[void](Attendre)
+Verifier 'test de connexion : 3 lignes' (@($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*connexion' })[0].Data.Count -ge 3)
+
+# ---- Disque
+$script:MesureD = $null
+[void](Demarrer-Fond "Mesurer-Disque '$tmp'" { param($m) $script:MesureD = $m; Finir-Disque $m })
+[void](Attendre)
+Verifier "disque : $([int]$script:MesureD.Lecture) / $([int]$script:MesureD.Ecriture) / $([math]::Round($script:MesureD.Petits, 1)) Mo/s $($script:MesureD.Erreur)" ($script:MesureD.Lecture -gt 1 -and $script:MesureD.Ecriture -gt 1 -and $script:MesureD.Petits -gt 0)
+Verifier 'fichier temporaire efface' (-not @(Get-ChildItem $tmp -Filter 'diagnostic-pc-*.tmp').Count)
+Verifier 'verdict disque' ((Juger-Disque @{ Lecture = 40; Ecriture = 30; Petits = 0.5 })[-1].'Résultat' -eq '⚠ Lent' -and (Juger-Disque @{ Lecture = 3000; Ecriture = 1; Petits = 1 })[-1].'Résultat' -like '✔*NVMe*')
+
+# ---- Carte graphique (fausses mesures)
+$script:tg = 60.0; $script:chg = 99.0
+function Temp-GpuMax { $script:tg }
+function Charge-Gpu { $script:chg }
+function Verdict-Gpu { @($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*graphique' })[0].Data[-1].'Résultat' }
+Demarrer-TestGpu 2; $script:TestGpu.Fin = [DateTime]::UtcNow.AddSeconds(2)
+Verifier 'fichier pour la page GPU' ([IO.File]::ReadAllText((Join-Path $DossRap 'gpu-etat.js')) -match '^recevoir\(\{.*"fini":false.*\}\);$')
+Start-Sleep -Milliseconds 1300; $script:tg = 72.0; Suivre-TestGpu; Start-Sleep 1; Suivre-TestGpu
+Verifier 'GPU : tres bon' ((Verdict-Gpu) -eq '✔ Très bon')
+$script:chg = 5.0; Demarrer-TestGpu 2; $script:TestGpu.Fin = [DateTime]::UtcNow; Suivre-TestGpu
+Verifier 'GPU : pas assez travaille' ((Verdict-Gpu) -like '⚠ Test non valable*')
+$script:chg = 99.0; Demarrer-TestGpu 60; $script:tg = 89.0; Suivre-TestGpu
+Verifier 'GPU : arret a 88' (-not $script:TestGpu -and (Verdict-Gpu) -like '✖*' -and [IO.File]::ReadAllText((Join-Path $DossRap 'gpu-etat.js')) -match '"fini":true')
+Retirer-Alerte 'Carte graphique * chaude*'; $script:tg = 55.0
 Verifier 'test de connexion' (@($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*connexion' }).Count -eq 1)
 
 # ---- Resume et themes
 $res = Texte-Resume
 Verifier 'resume sans nom du PC' ($res -match 'Processeur' -and $res.IndexOf($env:COMPUTERNAME, [StringComparison]::OrdinalIgnoreCase) -lt 0)
-foreach ($p in $NomsPages) { [void]$Menu.Items.Add($p) }
 function Capturer($nom) {
     if (-not $env:DIAG_CAPTURES) { return }
     $racineUI = $win.FindName('Racine'); $taille = New-Object Windows.Size 1250, 860
@@ -115,6 +161,27 @@ if ($env:DIAG_CAPTURES) {
     Changer-Reglage 'Couleur' 'violet'
 }
 Verifier 'reglages enregistres' (([IO.File]::ReadAllText($FichierReglages) | ConvertFrom-Json).Couleur -eq 'violet')
+
+# ---- Anglais : aucun mot francais ne doit rester a l'ecran
+$script:Langue = 'en'; Charger-Langue
+$fr = '[éèêàçùœÉÀ«]|\b(le|la|les|des|du|une|est|pas|sur|pour|avec|dans|aucune?|et|ou|ton|carte|disque|mise|processeur|libre|lancer|tester|ventilateurs?|erreurs?)\b'
+$reste = New-Object Collections.Generic.HashSet[string]
+$script:Alertes.Clear(); foreach ($x in 'Batterie usée : 45 % de sa capacité d''origine.', 'SSD X usé à 85 %.', 'Refroidissement insuffisant : 96 °C en plein effort.') { Alerte 'rouge' $x }
+foreach ($p in $NomsPages) {
+    Afficher-Page $p
+    foreach ($x in Textes $Contenu) { if ($x.Text -match $fr -and $x.Text -notmatch 'Français|HWiNFO\\') { [void]$reste.Add($x.Text) } }
+}
+foreach ($x in Textes $Contenu) { }
+Verifier "anglais complet $($reste -join ' || ')" (-not $reste.Count)
+Verifier 'unites' ((T '12,5 Go') -eq '12,5 GB' -and (T 'Le test de la RAM') -and (T '⚠ À surveiller') -eq '⚠ Keep an eye on it')
+$Menu.SelectedItem = $P_Outils; Afficher-Page $P_Outils; Capturer 'windows-outils-en'
+$resEn = Texte-Resume
+Verifier 'resume en anglais' ($resEn -match 'PC Diagnostic of' -and $resEn -notmatch $fr)
+Exporter-Html
+$htmlEn = [Net.WebUtility]::HtmlDecode([regex]::Replace([IO.File]::ReadAllText($script:DernierRapport), '<style>.*?</style>|<[^>]+>', "`n"))
+$resteH = @($htmlEn -split "`n" | Where-Object { $_ -match $fr } | Select-Object -Unique)
+Verifier "rapport anglais $($resteH -join ' || ')" (-not $resteH.Count)
+$script:Langue = 'fr'; Charger-Langue
 
 # ---- Export
 Exporter-Html
