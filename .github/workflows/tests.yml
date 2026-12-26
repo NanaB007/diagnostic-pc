@@ -26,7 +26,3 @@ jobs:
         with:
           name: captures-windows
           path: captures
-      - name: Captures dans le journal (temporaire)
-        if: always()
-        shell: powershell
-        run: Get-ChildItem captures -Filter *en.png | ForEach-Object { Write-Output "@@IMG $($_.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName), 'InsertLineBreaks'); Write-Output '@@FIN' }
