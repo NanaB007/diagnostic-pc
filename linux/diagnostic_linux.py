@@ -764,7 +764,7 @@ CONSEILS = {
     "Espace libre sur le disque système": "Vide la corbeille, puis tape dans un terminal : sudo apt autoremove",
     "Santé de la batterie": "L'autonomie a baissé. La batterie peut être remplacée ; si elle gonfle, n'utilise plus le PC.",
     "Pilotes": "Va dans la page « Réparer les pilotes ».",
-    "Erreurs du noyau depuis le démarrage": "Quelques erreurs sont courantes. Si le PC bugue, regarde la page Périphériques.",
+    "Erreurs du noyau depuis le démarrage": "Le détail est dans la page « Périphériques et pilotes ». Un redémarrage en règle souvent une partie.",
     "Services du système": "Redémarre le PC. Si l'échec revient, cherche le nom du service sur internet.",
     "Mises à jour": "Ouvre « Mise à jour des logiciels » et installe tout.",
     "Pare-feu": "Pour l'activer, tape dans un terminal : sudo ufw enable",
@@ -849,7 +849,8 @@ def controles():
     if en is None:
         add("Erreurs du noyau depuis le démarrage", "info", "Non lues (droits administrateur nécessaires)")
     else:
-        add("Erreurs du noyau depuis le démarrage", "ok" if en == 0 else ("warn" if en < 30 else "bad"), str(en))
+        add("Erreurs du noyau depuis le démarrage", "ok" if en < 5 else ("warn" if en < 50 else "bad"),
+            "%d%s" % (en, " (courant, sans gravité)" if 0 < en < 5 else ""))
     se = RAW.get("services_echec")
     if se is not None:
         add("Services du système", "warn" if se else "ok", ("En échec : " + ", ".join(se)) if se else "Tous OK")

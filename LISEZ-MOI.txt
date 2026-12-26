@@ -25,7 +25,16 @@ Menu a gauche :
   plantages / ecrans bleus, mises a jour
 - Logiciels installes et programmes au demarrage
 
+- Outils & reglages :
+  * Test de refroidissement (1 minute) : processeur a fond, le test
+    s'arrete tout seul a 95 C
+  * Test de connexion : PC > box > internet
+  * Apparence : theme sombre, clair ou comme le PC ; couleur des boutons
+- Vue d'ensemble : un bilan (Bon etat / A surveiller / Probleme) avec
+  "Que faire" pour chaque point, et l'evolution depuis la derniere fois
+
 Boutons en bas a gauche :
+- Copier le resume : texte court a coller dans un message
 - Exporter le rapport : cree un rapport HTML dans Rapports\
   L'appli demande si tu vas le partager : si oui, elle cache les
   numeros de serie, les adresses reseau et le nom du PC.

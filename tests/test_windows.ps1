@@ -104,6 +104,16 @@ foreach ($th in 'sombre', 'clair') {
         Verifier "theme $th, $($duo[1])" (-not $vides.Count)
     }
 }
+# Image de la page d'accueil du projet, avec des donnees d'exemple
+if ($env:DIAG_CAPTURES) {
+    Changer-Reglage 'Theme' 'sombre'; Changer-Reglage 'Couleur' 'noir'
+    $script:Alertes.Clear(); Alerte 'orange' 'Le lecteur C: est plein à 91 %.'
+    $script:Pages[$P_Accueil].Clear()
+    TabB $P_Accueil '📈 Évolution depuis le 12/11/2026' (Comparer-Mesures $m1 $m2)
+    $Menu.SelectedItem = $P_Accueil; Afficher-Page $P_Accueil; Statut 'Analyse terminée'
+    Capturer 'windows'
+    Changer-Reglage 'Couleur' 'violet'
+}
 Verifier 'reglages enregistres' (([IO.File]::ReadAllText($FichierReglages) | ConvertFrom-Json).Couleur -eq 'violet')
 
 # ---- Export

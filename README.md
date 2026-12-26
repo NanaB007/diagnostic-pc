@@ -7,16 +7,22 @@
 
 [Télécharger](https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip) · [Nouveautés](CHANGELOG.md) · [Signaler un problème](https://github.com/NanaB007/diagnostic-pc/issues) · [English](#english)
 
-![La checklist de la version Linux](images/checklist-linux.png)
+![La vue d'ensemble de la version Windows](images/windows.png)
 
-*Version Linux, avec des données d'exemple.*
+*Version Windows, avec des données d'exemple.*
 
 ## À quoi ça sert
 
-- **Trouver ce qui ne va pas** : une checklist avec ✔ bon, ⚠ à surveiller, ✖ problème.
+- **Trouver ce qui ne va pas** : un bilan clair, et **quoi faire** pour chaque problème.
+- **Suivre l'évolution** : batterie, disques et espace libre, comparés à la dernière fois.
+- **Tester** : le refroidissement en plein effort, et la connexion entre le PC, la box et internet.
 - **Connaître le PC** : processeur, mémoire, carte graphique, disques, batterie, réseau.
 - **Surveiller en direct** : températures, ventilateurs et charge, avec une courbe.
-- **Garder une trace** : un rapport à ouvrir dans le navigateur, avec une version sans infos privées à partager.
+- **Demander de l'aide** : un résumé à coller sur Discord, ou un rapport complet, avec une version sans infos privées.
+
+![La checklist de la version Linux](images/checklist-linux.png)
+
+*Version Linux, avec des données d'exemple.*
 
 ## Lancer l'appli
 
@@ -41,6 +47,10 @@ Modes d'emploi complets : [Windows](LISEZ-MOI.txt) · [Linux](linux/LISEZ-MOI-LI
 | Analyse complète et checklist | ✔ | ✔ |
 | Températures et ventilateurs en direct | ✔ (module à installer) | ✔ |
 | Régler la vitesse des ventilateurs | ✔ (surtout PC fixes) | non |
+| Test de refroidissement (arrêt à 95 °C) | ✔ | ✔ |
+| Test de connexion | ✔ | ✔ |
+| Évolution dans le temps | ✔ | ✔ |
+| Thème sombre ou clair | ✔ | ✔ |
 | Aide pour les pilotes | ✔ Windows Update | ✔ ubuntu-drivers |
 | Rapport à partager | ✔ | ✔ |
 
@@ -48,7 +58,8 @@ Beaucoup de PC portables ne transmettent pas la vitesse de leur ventilateur. L'a
 
 ## Sécurité et vie privée
 
-- **Rien n'est envoyé sur internet** : l'analyse et les rapports restent sur ton PC ou ta clé.
+- **Tes infos ne quittent pas ton PC** : l'analyse, l'historique et les rapports restent sur ton PC ou ta clé.
+- **Test de connexion** : seulement si tu cliques, l'appli envoie quelques pings à ta box et à 1.1.1.1, et cherche l'adresse de wikipedia.org.
 - **Pourquoi les droits administrateur ?** Pour lire la santé des disques, les capteurs et l'état du système.
 - **Windows** : pour les capteurs, l'appli propose de télécharger [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) et le pilote [PawnIO](https://pawnio.eu/), toujours avec ton accord.
 - **Avant de partager un rapport**, choisis la version « à partager », puis relis-la. Le rapport complet contient des infos privées, comme les numéros de série.
@@ -63,9 +74,10 @@ Lancer les tests : `python3 -m unittest discover -s tests` sous Linux, `powershe
 
 **Check a PC's health from a USB stick, on Windows or Linux.** Free and open source; the interface is in French.
 
-- Hardware details, live temperatures and fan speeds, disk health, battery wear and a clear checklist.
+- Hardware details, live temperatures and fan speeds, disk health, battery wear, and plain advice for each problem.
+- Cooling test (stops at 95 °C), connection test, and history between scans.
 - HTML report, with a version that hides serial numbers, network addresses and the PC name.
-- Nothing is sent online.
+- Your data stays on your PC. The optional connection test only pings your router and 1.1.1.1 and looks up wikipedia.org.
 
 **Windows 10/11:** [download the ZIP](https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip), extract it and run `LANCER-DIAGNOSTIC.bat`.
 **Linux:** run `bash linux/LANCER-DIAGNOSTIC.sh`.

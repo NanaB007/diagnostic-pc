@@ -1,5 +1,15 @@
 # Nouveautés
 
+## Windows 9.0 et Linux 2.0 (26 décembre 2026)
+
+### Nouveau, sur Windows et Linux
+- **Bilan clair** : Bon état, À surveiller ou Problème à régler, avec « Que faire » pour chaque point.
+- **Évolution** : compare avec la dernière analyse faite un autre jour (batterie, disques, espace libre).
+- **Test de refroidissement** : une minute à fond, arrêt automatique à 95 °C.
+- **Test de connexion** : dit si le souci vient du Wi-Fi, de la box ou d'internet.
+- **Résumé à copier** : un texte court à coller sur Discord, sans nom du PC.
+- **Apparence** : noir et blanc, thème sombre, clair ou comme le PC, bleu ou violet au choix.
+
 ## Windows 8.0 et Linux 1.1 (26 décembre 2026)
 
 ### Windows

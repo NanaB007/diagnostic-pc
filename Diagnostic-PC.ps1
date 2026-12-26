@@ -47,7 +47,7 @@ $P_Bat     = '🔋  Batterie'
 $P_Peri    = '🧩  Périphériques'
 $P_Sec     = '🛡  Sécurité & santé'
 $P_Log     = '📦  Logiciels'
-$P_Check   = '🩺  Checklist'
+$P_Check   = '✅  Checklist'
 $P_Outils  = '🧪  Outils & réglages'
 $NomsPages = $P_Accueil, $P_Check, $P_Live, $P_Outils, $P_Cpu, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Net, $P_Bat, $P_Peri, $P_Sec, $P_Log
 
@@ -814,6 +814,26 @@ function Installer-ModuleCapteurs {
         </Setter.Value>
       </Setter>
     </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Grid Background="Transparent">
+              <Track x:Name="PART_Track" IsDirectionReversed="True">
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb"><Border Background="{DynamicResource doux}" Opacity="0.5" CornerRadius="4" Margin="1,0"/></ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Act" TargetType="Button">
       <Setter Property="Foreground" Value="{DynamicResource txt}"/>
       <Setter Property="FontSize" Value="13"/>
@@ -1217,7 +1237,7 @@ function Page-Checklist {
         [void]$rows.Add((Ligne-Etat 'Ventilateur' 'Info' 'Vitesse non transmise par ce PC (limite du constructeur)'))
     }
     [void]$rows.Add((Ligne-Etat 'Charge CPU' 'Info' ('{0:N0} %' -f (Charge-Cpu))))
-    $sp = Carte '🩺 En direct (se met à jour toutes les 6 secondes)'
+    $sp = Carte '✅ En direct (se met à jour toutes les 6 secondes)'
     Rendu-Table $sp $rows
 }
 
