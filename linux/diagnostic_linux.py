@@ -15,6 +15,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -23,7 +24,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.0"
+VERSION = "1.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -65,6 +66,15 @@ def to_int(s, default=None):
         return int(str(s).strip())
     except Exception:
         return default
+
+
+def masquer_prive(texte, secrets_connus):
+    """Remplace dans un texte les infos qui identifient le PC (nom, adresses, Wi-Fi)."""
+    for mot in secrets_connus:
+        if mot and len(mot) >= 3:
+            texte = re.sub(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(mot), "[masqué]", texte)
+    texte = re.sub(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b", "[masqué]", texte)
+    return re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[masqué]", texte)
 
 
 def taille(octets):
@@ -204,7 +214,7 @@ def s_ram():
             vides += 1
             continue
         vit = d.get("Configured Memory Speed") or d.get("Speed") or "-"
-        rows.append([d.get("Locator", "-"), d["Size"], d.get("Type", "-"), vit.replace("MT/s", "MHz"),
+        rows.append([d.get("Locator", "-"), d["Size"], d.get("Type", "-"), vit,
                      d.get("Manufacturer", "-"), d.get("Part Number", "-").strip()])
     if rows:
         s["tables"].append({"titre": "Barrettes installées",
@@ -261,9 +271,26 @@ def pci_devices():
     return devs
 
 
+def alertes_smart(sm):
+    """Signes d'usure que le verdict SMART global ne montre pas toujours."""
+    res = []
+    noms = {5: "secteurs réalloués", 197: "secteurs instables", 198: "secteurs illisibles"}
+    for a in (sm.get("ata_smart_attributes") or {}).get("table", []):
+        v = (a.get("raw") or {}).get("value") or 0
+        if a.get("id") in noms and v > 0:
+            res.append("%d %s" % (v, noms[a["id"]]))
+    nv = sm.get("nvme_smart_health_information_log") or {}
+    if (nv.get("percentage_used") or 0) >= 90:
+        res.append("SSD usé à %d %%" % nv["percentage_used"])
+    if (nv.get("media_errors") or 0) > 0:
+        res.append("%d erreurs de lecture" % nv["media_errors"])
+    return res
+
+
 def s_stockage():
     s = section("stockage", "Stockage (disques)")
     RAW["smart"] = []
+    RAW["smart_alertes"] = []
     try:
         data = json.loads(run(["lsblk", "-J", "-b", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE,RM"]) or "{}")
     except Exception:
@@ -279,6 +306,7 @@ def s_stockage():
         if str(d.get("rm")) in ("1", "True", "true") or tran == "USB":
             genre += " - USB/amovible"
         etat, temp, heures, usure = "-", "-", "-", "-"
+        alertes = []
         if IS_ROOT and have("smartctl"):
             try:
                 sm = json.loads(run(["smartctl", "-H", "-A", "-i", "-j", "/dev/" + nom], timeout=20) or "{}")
@@ -293,6 +321,11 @@ def s_stockage():
                 nv = sm.get("nvme_smart_health_information_log", {})
                 if "percentage_used" in nv:
                     usure = "%s %%" % nv["percentage_used"]
+                alertes = alertes_smart(sm)
+                if alertes:
+                    RAW["smart_alertes"].append((nom, alertes))
+                    if etat == "OK":
+                        etat = "À surveiller : " + ", ".join(alertes)
             except Exception:
                 log_erreur("smartctl " + nom)
         rows.append([nom, (d.get("model") or "-").strip(), taille(d.get("size")), genre, etat, temp, heures, usure])
@@ -312,7 +345,8 @@ def s_stockage():
         tot, used, av = int(p[2]), int(p[3]), int(p[4])
         if tot == 0:
             continue
-        pct = round(100 * used / tot)
+        # Comme « df » : l'espace réservé au système n'est pas disponible pour l'utilisateur
+        pct = round(100 * used / (used + av)) if used + av else 100
         if p[5] == "/":
             RAW["racine_libre"] = 100 - pct
         parts.append([" ".join(p[5:]), p[0], p[1], taille(tot), taille(av), "%d %%" % pct])
@@ -355,7 +389,8 @@ def s_reseau():
         s["kv"].append(["DNS", ", ".join(dns)])
     wifi = run(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,CHAN", "dev", "wifi", "list", "--rescan", "no"])
     for line in wifi.splitlines():
-        p = line.split(":")
+        # nmcli écrit « \: » quand le nom du Wi-Fi contient deux-points
+        p = [x.replace("\\:", ":") for x in re.split(r"(?<!\\):", line)]
         if p and p[0] == "yes" and len(p) >= 4:
             s["kv"] += [["Wi-Fi connecté", p[1] or "(caché)"], ["Signal Wi-Fi", p[2] + " %"], ["Canal", p[3]]]
     return s
@@ -371,7 +406,7 @@ def batteries():
         design = to_int(rd(p + ("/energy_full_design" if e else "/charge_full_design")))
         unite = "Wh" if e else "mAh"
         div = 1e6 if e else 1e3
-        sante = round(100.0 * full / design) if full and design else None
+        sante = min(100, round(100.0 * full / design)) if full and design else None
         res.append({
             "nom": os.path.basename(p),
             "fabricant": rd(p + "/manufacturer") or "-",
@@ -417,10 +452,11 @@ def s_peripheriques():
     for d in pci_devices():
         rows.append([d["classe"], d["nom"], d["pilote"] or "AUCUN"])
         if not d["pilote"] and not any(x in d["classe"] for x in ("Host bridge", "ISA bridge", "PCI bridge",
-                                                                  "Signal processing", "RAM memory",
+                                                                  "Signal processing", "RAM memory", "Memory controller",
+                                                                  "Non-Essential", "Performance counters",
                                                                   "SMBus", "System peripheral")):
             sans.append([d["classe"], d["nom"], d["modules"] or "-"])
-    RAW["sans_pilote"] = sans
+    RAW["sans_pilote"] = sans if rows else None   # None : lspci absent, on ne sait pas
     if sans:
         s["tables"].append({"titre": "⚠ Appareils SANS pilote", "cols": ["Type", "Appareil", "Pilotes possibles"],
                             "rows": sans})
@@ -433,7 +469,8 @@ def s_peripheriques():
     if usb:
         s["tables"].append({"titre": "Appareils USB", "cols": ["Bus", "ID", "Appareil"], "rows": usb})
     err = run(["journalctl", "-k", "-p", "3", "-b", "--no-pager", "-q", "-o", "short"], timeout=20).splitlines()
-    RAW["erreurs_noyau"] = len(err)
+    # Sans droits, le journal peut paraître vide alors qu'il ne l'est pas
+    RAW["erreurs_noyau"] = len(err) if (err or IS_ROOT) and have("journalctl") else None
     if err:
         s["tables"].append({"titre": "Erreurs du noyau depuis le démarrage (%d, les 15 dernières)" % len(err),
                             "cols": ["Message"], "rows": [[e] for e in err[-15:]]})
@@ -467,13 +504,13 @@ def s_securite():
     RAW["maj"] = maj
     failed = [line.split()[0] for line in run(["systemctl", "--failed", "--no-legend", "--plain"]).splitlines()
               if line.strip()]
-    RAW["services_echec"] = failed
+    RAW["services_echec"] = failed if have("systemctl") else None
     s["kv"] += [
         ["Secure Boot", sb],
         ["Puce TPM", tpm],
         ["Pare-feu (ufw)", fw if IS_ROOT else "Demande les droits admin"],
         ["Mises à jour en attente", str(maj) if maj is not None else "-"],
-        ["Services en échec", ", ".join(failed) if failed else "Aucun"],
+        ["Services en échec", ", ".join(failed) if failed else ("Aucun" if have("systemctl") else "-")],
     ]
     return s
 
@@ -500,11 +537,18 @@ ETAT_SCAN = {"pret": False, "etape": "", "sections": [], "date": ""}
 VERROU = threading.Lock()
 
 
+def demander_scan():
+    """Lance une analyse, sauf si une autre est déjà en cours."""
+    with VERROU:
+        if not ETAT_SCAN["pret"]:
+            return
+        ETAT_SCAN.update({"pret": False, "sections": []})
+    threading.Thread(target=lancer_scan, daemon=True).start()
+
+
 def lancer_scan():
     global _PCI
     _PCI = None
-    with VERROU:
-        ETAT_SCAN.update({"pret": False, "sections": []})
     res = []
     for f in ANALYSES:
         ETAT_SCAN["etape"] = f.__name__[2:]
@@ -532,7 +576,7 @@ def cpu_usage():
     p = rd("/proc/stat").splitlines()
     if not p:
         return None
-    v = [int(x) for x in p[0].split()[1:]]
+    v = [int(x) for x in p[0].split()[1:9]]   # la suite (guest) est déjà comptée dans « user »
     idle, tot = v[3] + (v[4] if len(v) > 4 else 0), sum(v)
     res = None
     if _PREV_STAT:
@@ -583,7 +627,20 @@ def choisir_temp(temps, noms):
     return None
 
 
+_LIVE = {"t": 0.0, "data": None}
+_VERROU_LIVE = threading.Lock()
+
+
 def lire_live():
+    """Mesures en direct. Gardées 1 s : la checklist et le rapport ne faussent plus la charge CPU."""
+    with _VERROU_LIVE:
+        if _LIVE["data"] is None or time.monotonic() - _LIVE["t"] > 1.0:
+            _LIVE["data"] = mesurer()
+            _LIVE["t"] = time.monotonic()
+        return _LIVE["data"]
+
+
+def mesurer():
     temps, fans = lire_hwmon()
     cpu_t = choisir_temp(temps, ["coretemp", "k10temp", "zenpower", "cpu_thermal", "x86_pkg_temp",
                                  "acpitz", "thinkpad"])
@@ -642,11 +699,12 @@ def checklist():
     if not L["fans"]:
         add("Vitesse des ventilateurs", "info", "Le PC ne la transmet pas à Linux (voir page En direct)")
     else:
-        arret = [f for f in L["fans"] if f["rpm"] == 0]
-        if arret and t is not None and t >= 65:
-            add("Vitesse des ventilateurs", "warn", "Un ventilateur est à 0 tr/min alors que le PC chauffe")
+        tournent = [f for f in L["fans"] if f["rpm"] > 0]
+        # Une prise de carte mère vide indique 0 : on n'alerte que si RIEN ne tourne
+        if not tournent and t is not None and t >= 65:
+            add("Vitesse des ventilateurs", "warn", "Aucun ventilateur ne tourne alors que le PC chauffe")
         else:
-            add("Vitesse des ventilateurs", "ok", ", ".join("%d tr/min" % f["rpm"] for f in L["fans"]))
+            add("Vitesse des ventilateurs", "ok", ", ".join("%d tr/min" % f["rpm"] for f in tournent) or "À l'arrêt (le PC est froid)")
     r = L["ram_pct"]
     if r is not None:
         add("Mémoire utilisée", "ok" if r < 85 else ("warn" if r < 95 else "bad"), ("%s %%" % r).replace(".", ","))
@@ -656,8 +714,13 @@ def checklist():
     sm = RAW.get("smart", [])
     if sm:
         mauvais = [n for n, ok in sm if not ok]
-        add("Santé des disques (SMART)", "bad" if mauvais else "ok",
-            ("Problème sur " + ", ".join(mauvais)) if mauvais else "Tous les disques sont OK")
+        faibles = RAW.get("smart_alertes", [])
+        if mauvais:
+            add("Santé des disques (SMART)", "bad", "Problème sur %s : sauvegarde tes fichiers !" % ", ".join(mauvais))
+        elif faibles:
+            add("Santé des disques (SMART)", "warn", " ; ".join("%s : %s" % (n, ", ".join(a)) for n, a in faibles))
+        else:
+            add("Santé des disques (SMART)", "ok", "Tous les disques sont OK")
     else:
         add("Santé des disques (SMART)", "info", "Non lue (droits admin ou smartmontools manquants)")
     rl = RAW.get("racine_libre")
@@ -668,14 +731,20 @@ def checklist():
         if b["sante"] is not None:
             add("Santé de la batterie", "ok" if b["sante"] >= 70 else ("warn" if b["sante"] >= 40 else "bad"),
                 "%d %% de la capacité d'origine" % b["sante"])
-    sp = RAW.get("sans_pilote", [])
-    add("Pilotes", "warn" if sp else "ok",
-        ("%d appareil(s) sans pilote" % len(sp)) if sp else "Tous les appareils ont un pilote")
+    sp = RAW.get("sans_pilote")
+    if sp is None:
+        add("Pilotes", "info", "Impossible à vérifier (outil lspci absent)")
+    else:
+        add("Pilotes", "warn" if sp else "ok",
+            ("%d appareil(s) sans pilote" % len(sp)) if sp else "Tous les appareils ont un pilote")
     en = RAW.get("erreurs_noyau")
-    if en is not None:
+    if en is None:
+        add("Erreurs du noyau depuis le démarrage", "info", "Non lues (droits administrateur nécessaires)")
+    else:
         add("Erreurs du noyau depuis le démarrage", "ok" if en == 0 else ("warn" if en < 30 else "bad"), str(en))
-    se = RAW.get("services_echec", [])
-    add("Services du système", "warn" if se else "ok", ("En échec : " + ", ".join(se)) if se else "Tous OK")
+    se = RAW.get("services_echec")
+    if se is not None:
+        add("Services du système", "warn" if se else "ok", ("En échec : " + ", ".join(se)) if se else "Tous OK")
     mj = RAW.get("maj")
     if mj is not None:
         add("Mises à jour", "ok" if mj == 0 else "warn", "À jour" if mj == 0 else "%d en attente" % mj)
@@ -702,15 +771,17 @@ def pilotes_liste():
 
 
 def pilotes_installer():
-    if JOB["en_cours"]:
-        return {"ok": False, "message": "Une installation est déjà en cours."}
     if not IS_ROOT:
         return {"ok": False, "message": "Il faut lancer l'appli avec le mot de passe administrateur."}
     if not have("ubuntu-drivers"):
         return {"ok": False, "message": "L'outil ubuntu-drivers n'est pas présent sur ce système."}
 
-    def tache():
+    with VERROU:
+        if JOB["en_cours"]:
+            return {"ok": False, "message": "Une installation est déjà en cours."}
         JOB.update({"en_cours": True, "fini": False, "sortie": "", "code": None})
+
+    def tache():
         try:
             p = subprocess.Popen(["ubuntu-drivers", "install"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  text=True, env=dict(ENV_C, DEBIAN_FRONTEND="noninteractive"), errors="replace")
@@ -731,7 +802,12 @@ def pilotes_installer():
 # --------------------------------------------------------------------------
 
 
+def nombre(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def svg_courbe(hist):
+    hist = [h for h in hist or [] if isinstance(h, dict)]
     if not hist or len(hist) < 2:
         return ""
     W, Hh, n = 900, 240, len(hist)
@@ -740,11 +816,11 @@ def svg_courbe(hist):
         out = []
         for i, h in enumerate(hist):
             v = h.get(cle)
-            if isinstance(v, (int, float)):
+            if nombre(v) is not None:
                 out.append("%.1f,%.1f" % (i * W / (n - 1), Hh - min(v, vmax) / vmax * Hh))
         return " ".join(out)
 
-    rpm_max = max([h.get("fan") or 0 for h in hist] + [1000]) * 1.2
+    rpm_max = max([nombre(h.get("fan")) or 0 for h in hist] + [1000]) * 1.2
     lignes = ""
     for cle, vmax, coul, dash in (("cpu_temp", 100, "#111", ""), ("cpu_usage", 100, "#888", "6 4"),
                                   ("fan", rpm_max, "#2563eb", "")):
@@ -758,10 +834,24 @@ def svg_courbe(hist):
             '(tr/min)</b></p>') % (W, Hh, lignes)
 
 
-def exporter(hist):
-    os.makedirs(RAPPORTS, exist_ok=True)
-    nom = "Diagnostic-Linux_%s_%s.html" % (re.sub(r"[^A-Za-z0-9_-]", "", socket.gethostname()) or "PC",
-                                           datetime.now().strftime("%Y-%m-%d_%H-%M"))
+EXPORTS = {}      # nom du rapport -> chemin réel (seuls ces fichiers peuvent être rouverts)
+
+
+PRIVES = ("Nom du PC", "Wi-Fi connecté", "DNS", "Box / passerelle")
+
+
+def infos_privees():
+    """Nom du PC et de l'utilisateur, nom du Wi-Fi : à cacher dans un rapport partagé."""
+    mots = [socket.gethostname(), os.environ.get("SUDO_USER") or os.environ.get("USER")]
+    for s in ETAT_SCAN["sections"]:
+        mots += [str(v) for k, v in s["kv"] if k == "Wi-Fi connecté"]
+    return [m for m in mots if m and m not in ("root", "localhost", "(caché)")]
+
+
+def exporter(hist, masquer=False):
+    nom = "Diagnostic-Linux_%s_%s.html" % (
+        "partage" if masquer else (re.sub(r"[^A-Za-z0-9_-]", "", socket.gethostname()) or "PC"),
+        datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
     e = H.escape
     corps = "<h1>Diagnostic PC (Linux)</h1><p>Rapport du %s</p>" % e(datetime.now().strftime("%d/%m/%Y à %H:%M"))
     corps += "<h2>Checklist</h2><table>"
@@ -784,7 +874,7 @@ def exporter(hist):
     for s in ETAT_SCAN["sections"]:
         corps += "<h2>%s</h2>" % e(s["titre"])
         if s["kv"]:
-            corps += "<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), e(str(v))) for k, v in s["kv"]) \
+            corps += "<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), "[masqué]" if masquer and k in PRIVES else e(str(v))) for k, v in s["kv"]) \
                      + "</table>"
         for t in s["tables"]:
             corps += "<h3>%s</h3><table><tr>%s</tr>" % (e(t["titre"]), "".join("<th>%s</th>" % e(c) for c in t["cols"]))
@@ -792,6 +882,8 @@ def exporter(hist):
             corps += "</table>"
         for n in s["notes"]:
             corps += '<p class="note">%s</p>' % e(n)
+    if masquer:
+        corps = masquer_prive(corps, [e(m) for m in infos_privees()])
     page = ("<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'><title>Diagnostic Linux</title><style>"
             "body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:30px auto;padding:0 16px;color:#111}"
             "h1{margin-bottom:0}h2{margin-top:32px;border-bottom:2px solid #111;padding-bottom:4px}"
@@ -802,16 +894,23 @@ def exporter(hist):
             ".leg{font-size:13px}</style></head><body>@@CORPS@@</body></html>").replace("@@CORPS@@", corps)
     chemin = os.path.join(RAPPORTS, nom)
     try:
+        os.makedirs(RAPPORTS, exist_ok=True)
         with open(chemin, "w", encoding="utf-8") as f:
             f.write(page)
     except Exception:
-        chemin = os.path.join("/tmp", nom)
+        # Clé en lecture seule : dossier temporaire neuf, au nom imprévisible
+        dossier = tempfile.mkdtemp(prefix="diagnostic-pc-")
+        os.chmod(dossier, 0o755)
+        chemin = os.path.join(dossier, nom)
         with open(chemin, "w", encoding="utf-8") as f:
             f.write(page)
     try:
         os.chmod(chemin, 0o644)
+        if IS_ROOT and os.environ.get("SUDO_UID"):   # le rapport appartient à l'utilisateur, pas à root
+            os.chown(chemin, int(os.environ["SUDO_UID"]), int(os.environ.get("SUDO_GID", "-1")))
     except Exception:
         pass
+    EXPORTS[nom] = chemin
     return {"ok": True, "fichier": nom, "chemin": chemin}
 
 
@@ -838,6 +937,8 @@ class Gestion(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 
@@ -866,12 +967,10 @@ class Gestion(BaseHTTPRequestHandler):
             if p == "/api/pilotes/etat":
                 return self.envoyer(200, JOB)
             if p == "/rapport":
-                nom = os.path.basename(q.get("f", [""])[0])
-                for dossier in (RAPPORTS, "/tmp"):
-                    chemin = os.path.join(dossier, nom)
-                    if nom.startswith("Diagnostic-Linux_") and nom.endswith(".html") and os.path.isfile(chemin):
-                        with open(chemin, encoding="utf-8") as f:
-                            return self.envoyer(200, f.read(), "text/html; charset=utf-8")
+                chemin = EXPORTS.get(q.get("f", [""])[0])
+                if chemin and os.path.isfile(chemin):
+                    with open(chemin, encoding="utf-8") as f:
+                        return self.envoyer(200, f.read(), "text/html; charset=utf-8")
                 return self.envoyer(404, {"erreur": "rapport introuvable"})
         except Exception:
             log_erreur("GET " + p)
@@ -891,17 +990,21 @@ class Gestion(BaseHTTPRequestHandler):
         p = u.path
         try:
             if p == "/api/rescan":
-                if ETAT_SCAN["pret"]:
-                    threading.Thread(target=lancer_scan, daemon=True).start()
+                demander_scan()
                 return self.envoyer(200, {"ok": True})
             if p == "/api/export":
-                hist = data.get("historique") if isinstance(data, dict) else None
-                return self.envoyer(200, exporter(hist if isinstance(hist, list) else []))
+                data = data if isinstance(data, dict) else {}
+                hist = data.get("historique")
+                return self.envoyer(200, exporter(hist if isinstance(hist, list) else [],
+                                                  masquer=data.get("masquer") is True))
             if p == "/api/pilotes/liste":
                 return self.envoyer(200, pilotes_liste())
             if p == "/api/pilotes/installer":
                 return self.envoyer(200, pilotes_installer())
             if p == "/api/quitter":
+                if JOB["en_cours"]:
+                    return self.envoyer(200, {"ok": False, "message":
+                                              "Installation de pilotes en cours : attends la fin avant de quitter."})
                 self.envoyer(200, {"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
@@ -909,6 +1012,13 @@ class Gestion(BaseHTTPRequestHandler):
             log_erreur("POST " + p)
             return self.envoyer(500, {"erreur": "erreur interne"})
         return self.envoyer(404, {"erreur": "introuvable"})
+
+
+def surveiller_lanceur(pid, srv):
+    """Arrête l'appli quand la fenêtre du terminal est fermée (sinon elle resterait ouverte en administrateur)."""
+    while os.path.exists("/proc/%d" % pid) or JOB["en_cours"]:
+        time.sleep(1)
+    srv.shutdown()
 
 
 def main():
@@ -923,10 +1033,17 @@ def main():
     cpu_usage()
     if url_file:
         try:
-            with open(url_file, "w") as f:
+            # Sans O_CREAT : Ubuntu interdit à root de « créer » par-dessus un fichier d'un
+            # utilisateur dans /tmp (fs.protected_regular), et l'appli ne démarrait pas.
+            fd = os.open(url_file, os.O_WRONLY | os.O_TRUNC)
+            with os.fdopen(fd, "w") as f:
                 f.write(url)
         except Exception:
-            pass
+            log_erreur("fichier d'adresse")
+    if "--lanceur" in sys.argv:
+        pid = to_int(sys.argv[sys.argv.index("--lanceur") + 1])
+        if pid:
+            threading.Thread(target=surveiller_lanceur, args=(pid, srv), daemon=True).start()
     print("Diagnostic PC (Linux) en marche : " + url, flush=True)
     try:
         srv.serve_forever()

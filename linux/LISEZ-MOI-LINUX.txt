@@ -52,6 +52,8 @@ LES BOUTONS EN HAUT
   Relancer l'analyse ..... refait le scan complet
   Exporter le rapport .... cree un fichier HTML dans
                            le dossier  linux/Rapports
+                           (OK = version a partager, sans
+                           nom du PC ni adresses)
   Quitter (menu gauche) .. arrete l'appli
 
 

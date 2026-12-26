@@ -1,0 +1,7 @@
+# Windows a besoin de fins de ligne CRLF, Linux de LF : on n'y touche pas
+*.ps1 -text
+*.bat -text
+*.sh text eol=lf
+*.py text eol=lf
+*.html text eol=lf
+*.png binary

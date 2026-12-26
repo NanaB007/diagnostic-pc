@@ -4,6 +4,7 @@
     Lancer via LANCER-DIAGNOSTIC.bat (droits administrateur demandés automatiquement).
 #>
 
+$Version = '8.0'
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference    = 'SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -30,6 +31,8 @@ function OK($t)   { "✔ $t" }
 function Warn($t) { "⚠ $t" }
 function Bad($t)  { "✖ $t" }
 function Pct($p, $texte) { [pscustomobject]@{ __pct = [double]$p; Texte = $texte } }
+# Pour les valeurs où 100 % est une bonne nouvelle (batterie, signal Wi-Fi, score)
+function PctBon($p, $texte) { [pscustomobject]@{ __pct = [double]$p; Texte = $texte; Bon = $true } }
 function Txt($v) { if ($null -eq $v -or "$v" -eq '') { '-' } else { "$v".Trim() } }
 
 $P_Accueil = '🏠  Vue d''ensemble'
@@ -57,6 +60,23 @@ function Alerte($niveau, $msg) { [void]$script:Alertes.Add([pscustomobject]@{ Ni
 function Ligne-Etat($nom, $etat, $detail) {
     $txt = switch ($etat) { 'OK' { "✔ $detail" } 'Warn' { "⚠ $detail" } 'Bad' { "✖ $detail" } default { "• $detail" } }
     [pscustomobject]@{ 'Contrôle' = $nom; 'Résultat' = $txt }
+}
+# Un seul plantage laisse jusqu'à 3 traces au redémarrage (41, 6008, 1001) : on les regroupe
+function Grouper-Plantages($evenements) {
+    $groupes = New-Object System.Collections.ArrayList
+    foreach ($ev in @($evenements | Where-Object { $_ } | Sort-Object TimeCreated)) {
+        $type = switch ($ev.Id) { 41 { 'Arrêt brutal (coupure ou plantage)' } 6008 { 'Arrêt inattendu' } default { 'Écran bleu (BSOD)' } }
+        $rang = switch ($ev.Id) { 41 { 2 } 6008 { 1 } default { 3 } }
+        $der = if ($groupes.Count) { $groupes[$groupes.Count - 1] } else { $null }
+        if ($der -and -not $der.Ids.Contains([int]$ev.Id) -and ($ev.TimeCreated - $der.Date).TotalMinutes -le 5) {
+            [void]$der.Ids.Add([int]$ev.Id)
+            if ($rang -gt $der.Rang) { $der.Rang = $rang; $der.Type = $type }
+        } else {
+            $ids = New-Object System.Collections.ArrayList; [void]$ids.Add([int]$ev.Id)
+            [void]$groupes.Add([pscustomobject]@{ Date = $ev.TimeCreated; Type = $type; Rang = $rang; Ids = $ids })
+        }
+    }
+    $groupes | Sort-Object Date -Descending
 }
 # Historique pour la courbe (200 points, environ 5 minutes)
 $script:Hist = New-Object System.Collections.ArrayList
@@ -113,7 +133,7 @@ function Scan-Tout {
     $libreRam = [double]$os.FreePhysicalMemory * 1KB
     $pctRam   = if ($totalRam) { ($totalRam - $libreRam) / $totalRam * 100 } else { 0 }
     if ($pctRam -ge 90) { Alerte 'orange' ('RAM utilisée à {0:N0} %.' -f $pctRam) }
-    $typesRam = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
+    $typesRam = @{ 20 = 'DDR'; 21 = 'DDR2'; 24 = 'DDR3'; 26 = 'DDR4'; 27 = 'LPDDR'; 28 = 'LPDDR2'; 29 = 'LPDDR3'; 30 = 'LPDDR4'; 34 = 'DDR5'; 35 = 'LPDDR5' }
     $barrettes = @(Get-CimInstance Win32_PhysicalMemory)
     $baie = Get-CimInstance Win32_PhysicalMemoryArray | Select-Object -First 1
     $typeRam = $typesRam[[int]($barrettes | Select-Object -First 1).SMBIOSMemoryType]
@@ -142,7 +162,7 @@ function Scan-Tout {
     # ---------------- GPU & écrans
     Statut 'Analyse de la carte graphique et des écrans…'
     $vram = @{}
-    Get-ChildItem 'HKLM:\SYSTEM\ControlSet001\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {
+    Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}' | ForEach-Object {
         $p = Get-ItemProperty $_.PSPath
         if ($p.'HardwareInformation.qwMemorySize') { $vram[$p.DriverDesc] = [uint64]$p.'HardwareInformation.qwMemorySize' }
     }
@@ -269,17 +289,19 @@ function Scan-Tout {
         }
     })
     $conf = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1
+    # Une box branchée ne veut pas dire qu'internet marche : on demande à Windows
+    $internet = @(Get-NetConnectionProfile | Where-Object { "$($_.IPv4Connectivity)" -eq 'Internet' -or "$($_.IPv6Connectivity)" -eq 'Internet' }).Count -gt 0
     $wifi = netsh wlan show interfaces 2>$null
     $ssid = ($wifi | Where-Object { $_ -match '^\s*SSID\s*:' } | Select-Object -First 1) -replace '^\s*SSID\s*:\s*', ''
     $signal = ($wifi | Where-Object { $_ -match '^\s*Signal\s*:' } | Select-Object -First 1) -replace '^\s*Signal\s*:\s*', ''
     KVB $P_Net 'Connexion active' ([ordered]@{
-        'Connecté à internet' = $(if ($conf) { OK 'Oui' } else { Warn 'Non' })
+        'Connecté à internet' = $(if ($internet) { OK 'Oui' } elseif ($conf) { Warn 'Box trouvée, mais pas d''internet' } else { Warn 'Non' })
         'Carte utilisée'      = Txt $conf.InterfaceAlias
         'Adresse IP'          = Txt ($conf.IPv4Address | Select-Object -First 1).IPAddress
         'Passerelle (box)'    = Txt ($conf.IPv4DefaultGateway | Select-Object -First 1).NextHop
         'DNS'                 = Txt (($conf.DNSServer | Where-Object { $_.AddressFamily -eq 2 }).ServerAddresses -join ', ')
         'Wi-Fi (réseau)'      = Txt $ssid
-        'Signal Wi-Fi'        = $(if ($signal) { Pct ($signal -replace '[^\d]', '') $signal } else { '-' })
+        'Signal Wi-Fi'        = $(if ($signal) { PctBon ($signal -replace '[^\d]', '') $signal } else { '-' })
     })
 
     # ---------------- Batterie
@@ -292,11 +314,11 @@ function Scan-Tout {
         $sante = '-'
         if ($design -and $plein) {
             $p = [math]::Min(100, $plein / $design * 100)
-            $sante = Pct $p ('{0:N0} % de la capacité d''origine' -f $p)
+            $sante = PctBon $p ('{0:N0} % de la capacité d''origine' -f $p)
             if ($p -lt 60) { Alerte 'orange' ('Batterie usée : {0:N0} % de sa capacité d''origine.' -f $p) }
         }
         KVB $P_Bat 'Batterie' ([ordered]@{
-            'Charge actuelle'      = Pct $bat.EstimatedChargeRemaining "$($bat.EstimatedChargeRemaining) %"
+            'Charge actuelle'      = PctBon $bat.EstimatedChargeRemaining "$($bat.EstimatedChargeRemaining) %"
             'État'                 = $(switch ($bat.BatteryStatus) { 1 { 'Sur batterie' } 2 { 'Branché au secteur' } 3 { 'Chargée' } 6 { 'En charge' } default { 'Branché / inconnu' } })
             'Santé (usure)'        = $sante
             'Capacité d''origine'  = $(if ($design) { '{0:N0} mWh' -f $design } else { '-' })
@@ -351,8 +373,8 @@ function Scan-Tout {
     $depuis7  = (Get-Date).AddDays(-7)
     $depuis30 = (Get-Date).AddDays(-30)
     $erreurs  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = $depuis7 } -MaxEvents 1000)
-    $crashs   = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $depuis30; Id = 41, 6008, 1001 } |
-                  Where-Object { $_.Id -in 41, 6008 -or $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' })
+    $crashs   = @(Grouper-Plantages (Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $depuis30; Id = 41, 6008, 1001 } |
+                  Where-Object { $_.Id -in 41, 6008 -or $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' }))
     if ($crashs.Count -ge 3) { Alerte 'orange' "$($crashs.Count) arrêts brutaux / écrans bleus sur les 30 derniers jours." }
     $derniereMaj = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1
     if ($derniereMaj -and $derniereMaj.InstalledOn -lt (Get-Date).AddDays(-60)) { Alerte 'orange' 'Aucune mise à jour Windows depuis plus de 2 mois.' }
@@ -366,14 +388,14 @@ function Scan-Tout {
     $sat = Get-CimInstance Win32_WinSAT
     if ($sat -and $sat.CPUScore -gt 0) {
         KVB $P_Sec 'Score de performance Windows (sur 9,9)' ([ordered]@{
-            'Processeur'     = Pct ($sat.CPUScore / 9.9 * 100) ('{0:N1}' -f $sat.CPUScore)
-            'Mémoire'        = Pct ($sat.MemoryScore / 9.9 * 100) ('{0:N1}' -f $sat.MemoryScore)
-            'Graphisme'      = Pct ($sat.GraphicsScore / 9.9 * 100) ('{0:N1}' -f $sat.GraphicsScore)
-            'Disque'         = Pct ($sat.DiskScore / 9.9 * 100) ('{0:N1}' -f $sat.DiskScore)
+            'Processeur'     = PctBon ($sat.CPUScore / 9.9 * 100) ('{0:N1}' -f $sat.CPUScore)
+            'Mémoire'        = PctBon ($sat.MemoryScore / 9.9 * 100) ('{0:N1}' -f $sat.MemoryScore)
+            'Graphisme'      = PctBon ($sat.GraphicsScore / 9.9 * 100) ('{0:N1}' -f $sat.GraphicsScore)
+            'Disque'         = PctBon ($sat.DiskScore / 9.9 * 100) ('{0:N1}' -f $sat.DiskScore)
         })
     }
     TabB $P_Sec 'Plantages récents' ($crashs | Select-Object -First 15 | ForEach-Object {
-        [pscustomobject]@{ 'Date' = $_.TimeCreated.ToString('dd/MM/yyyy HH:mm'); 'Type' = $(switch ($_.Id) { 41 { 'Arrêt brutal (coupure ou plantage)' } 6008 { 'Arrêt inattendu' } default { 'Écran bleu (BSOD)' } }) }
+        [pscustomobject]@{ 'Date' = $_.Date.ToString('dd/MM/yyyy HH:mm'); 'Type' = $_.Type }
     })
     TabB $P_Sec 'Erreurs les plus fréquentes (7 jours)' ($erreurs | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 10 | ForEach-Object {
         [pscustomobject]@{ 'Source' = $_.Name; 'Nombre' = $_.Count; 'Dernier message' = ((($_.Group | Select-Object -First 1).Message -split "`n")[0]) }
@@ -404,7 +426,7 @@ function Scan-Tout {
         Ligne-Etat 'Pilotes' $(if (@($pbs).Count) {'Warn'} else {'OK'}) $(if (@($pbs).Count) {"$(@($pbs).Count) en erreur"} else {'Aucun problème'})
         Ligne-Etat 'Plantages (30 jours)' $(if ($crashs.Count -ge 3) {'Warn'} elseif ($crashs.Count) {'Info'} else {'OK'}) "$($crashs.Count) relevé(s)"
         Ligne-Etat 'Mises à jour Windows' $(if ($derniereMaj -and $derniereMaj.InstalledOn -ge (Get-Date).AddDays(-60)) {'OK'} else {'Warn'}) $(if ($derniereMaj) {'Dernière le ' + $derniereMaj.InstalledOn.ToString('dd/MM/yyyy')} else {'Inconnue'})
-        Ligne-Etat 'Wi-Fi / réseau' $(if (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }) {'OK'} else {'Warn'}) $(if (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }) {'Connecté à internet'} else {'Pas de connexion détectée'})
+        Ligne-Etat 'Wi-Fi / réseau' $(if ($internet) {'OK'} else {'Warn'}) $(if ($internet) {'Connecté à internet'} elseif ($conf) {'Box trouvée, mais pas d''internet'} else {'Pas de connexion détectée'})
     )
     if (Get-CimInstance Win32_Battery) {
         $batA = @($script:Alertes | Where-Object { $_.Msg -match 'Batterie usée' })
@@ -456,6 +478,12 @@ function Installer-PawnIO {
         catch { Remove-Item $exe -Force }
     }
     if (Test-Path $exe) {
+        # Ce programme s'exécute en administrateur : on refuse un fichier abîmé ou modifié
+        $sig = Get-AuthenticodeSignature $exe
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'namazso') {
+            Remove-Item $exe -Force
+            throw "La signature de l'installateur PawnIO n'est pas valide ($($sig.Status)). Rien n'a été installé."
+        }
         Unblock-File $exe
         Start-Process $exe -ArgumentList '-install', '-silent' -Wait
     } elseif (Get-Command winget) {
@@ -528,6 +556,11 @@ function Restaurer-Ventilos {
     $script:ControlesManuels.Clear()
 }
 function Regler-Ventilo($tag, [double]$valeur) {
+    # Sans température du processeur, la sécurité ne peut pas fonctionner : pas de réglage manuel
+    if ($null -eq (Temp-Cpu)) {
+        $tag.Lbl.Text = 'bloqué : température CPU non lue'; $tag.Lbl.Foreground = $C.orange
+        return
+    }
     try {
         $tag.Ctrl.SetSoftware([float]$valeur)
         $script:ControlesManuels[$tag.Id] = $tag.Ctrl
@@ -542,6 +575,13 @@ function Regler-Ventilo($tag, [double]$valeur) {
 function Verif-Securite {
     if (-not $script:ControlesManuels.Count) { return }
     $tc = Temp-Cpu; $tg = Temp-Gpu
+    if ($null -eq $tc) {
+        Restaurer-Ventilos
+        $script:MsgSecurite = '⛔ Sécurité : la température du processeur n''est plus lue. Tous les ventilateurs sont repassés en automatique.'
+        Statut $script:MsgSecurite
+        if ($Menu.SelectedItem -eq $P_Live) { Afficher-Page $P_Live }
+        return
+    }
     if (($null -ne $tc -and $tc -ge 90) -or ($null -ne $tg -and $tg -ge 88)) {
         Restaurer-Ventilos
         $script:MsgSecurite = "⛔ Sécurité : température trop haute ($(if ($null -ne $tc) { '{0:N0} °C CPU' -f $tc }) $(if ($null -ne $tg) { '{0:N0} °C GPU' -f $tg })). Tous les ventilateurs sont repassés en automatique."
@@ -684,7 +724,7 @@ function Installer-ModuleCapteurs {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Diagnostic PC" Width="1250" Height="800" MinWidth="950" MinHeight="600"
+        Title="Diagnostic PC 8.0" Width="1250" Height="800" MinWidth="950" MinHeight="600"
         Background="#0F1115" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
   <Window.Resources>
     <Style TargetType="ListBoxItem">
@@ -808,7 +848,7 @@ function Carte($titre) {
 function Valeur-UI($v) {
     if ($v -is [psobject] -and $v.PSObject.Properties['__pct']) {
         $sp = New-Object Windows.Controls.StackPanel; $sp.Orientation = 'Horizontal'
-        [void]$sp.Children.Add((Barre $v.__pct (Couleur-Pct $v.__pct)))
+        [void]$sp.Children.Add((Barre $v.__pct (Couleur-Pct $v.__pct -Inverse:([bool]$v.Bon))))
         $t = TB $v.Texte 13 $C.txt; $t.Margin = '10,0,0,0'; $t.VerticalAlignment = 'Center'
         [void]$sp.Children.Add($t)
         return $sp
@@ -839,7 +879,8 @@ function Rendu-Table($parent, $rows) {
     if (-not $rows.Count) { [void]$parent.Children.Add((TB 'Rien de détecté.' 13 $C.doux)); return }
     $cols = @($rows[0].PSObject.Properties.Name)
     $g = New-Object Windows.Controls.Grid
-    foreach ($c in $cols) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = '*'; $g.ColumnDefinitions.Add($cd) }
+    # Attention : PowerShell ne distingue pas $c et $C (les couleurs). Ne jamais nommer une variable $c ici.
+    foreach ($nomCol in $cols) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = '*'; $g.ColumnDefinitions.Add($cd) }
     $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
     for ($j = 0; $j -lt $cols.Count; $j++) {
         $h = TB $cols[$j] 12.5 $C.doux $true; $h.Margin = '0,0,12,6'
@@ -1164,7 +1205,7 @@ function Page-Live {
         $ctrl = @(Capteurs 'Control')
         if ($ctrl.Count) {
             $h = TB 'Puissance de pilotage des ventilateurs' 12.5 $C.doux $true; $h.Margin = '0,14,0,4'; [void]$sp.Children.Add($h)
-            foreach ($c in $ctrl) { Ligne-Capteur $sp $c -AvecBarre }
+            foreach ($pil in $ctrl) { Ligne-Capteur $sp $pil -AvecBarre }
         }
     } else {
         if (-not (PawnIO-Installe)) {
@@ -1256,17 +1297,29 @@ function Page-Live {
 # =====================================================================
 #  EXPORT HTML
 # =====================================================================
-function E($s) { [System.Net.WebUtility]::HtmlEncode([string]$s) }
+$script:Masquer = $false
+$InfosPrivees = '^(N° (de )?série|MAC$|Adresse IP$|Passerelle|DNS$|Wi-Fi \(réseau\)|Identifiant$)'
+# Rapport à partager : cache le nom du PC et de l'utilisateur partout où ils apparaissent
+function Masquer-Noms([string]$s) {
+    if (-not $script:Masquer) { return $s }
+    foreach ($mot in $env:COMPUTERNAME, $env:USERNAME) {
+        if ($mot -and $mot.Length -ge 3) { $s = $s -replace "(?<![\p{L}\d])$([regex]::Escape($mot))(?![\p{L}\d])", '[masqué]' }
+    }
+    $s
+}
+function Valeur-Export($cle, $v) { if ($script:Masquer -and $cle -match $InfosPrivees -and (Txt $v) -ne '-') { '[masqué]' } else { $v } }
+function E($s) { [System.Net.WebUtility]::HtmlEncode((Masquer-Noms ([string]$s))) }
 function Cell-Html($v) {
     if ($v -is [psobject] -and $v.PSObject.Properties['__pct']) {
-        $c = if ($v.__pct -ge 90) { 'rouge' } elseif ($v.__pct -ge 75) { 'orange' } else { 'vert' }
+        $c = if ($v.Bon) { if ($v.__pct -le 20) { 'rouge' } elseif ($v.__pct -le 50) { 'orange' } else { 'vert' } } elseif ($v.__pct -ge 90) { 'rouge' } elseif ($v.__pct -ge 75) { 'orange' } else { 'vert' }
         return "<div class=""barre""><div class=""rempli $c"" style=""width:$([math]::Min(100,[math]::Round($v.__pct)))%""></div><span>$(E $v.Texte)</span></div>"
     }
     $s = Txt $v
     $c = if ($s.StartsWith('✔')) { 'vert' } elseif ($s.StartsWith('⚠')) { 'orange' } elseif ($s.StartsWith('✖')) { 'rouge' } else { '' }
     if ($c) { "<span class=""t$c"">$(E $s)</span>" } else { E $s }
 }
-function Exporter-Html {
+function Exporter-Html([switch]$Partage) {
+    $script:Masquer = [bool]$Partage
     trap { Add-Content $FichierLog "$(Get-Date) Export : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
     Statut 'Création du rapport…'
     $h = New-Object System.Text.StringBuilder
@@ -1287,13 +1340,13 @@ function Exporter-Html {
         foreach ($b in $blocs) {
             [void]$h.Append("<h3>$(E $b.Titre)</h3>")
             switch ($b.Type) {
-                'kv' { [void]$h.Append('<table class="kv">'); foreach ($k in $b.Data.Keys) { [void]$h.Append("<tr><th>$(E $k)</th><td>$(Cell-Html $b.Data[$k])</td></tr>") }; [void]$h.Append('</table>') }
+                'kv' { [void]$h.Append('<table class="kv">'); foreach ($k in $b.Data.Keys) { [void]$h.Append("<tr><th>$(E $k)</th><td>$(Cell-Html (Valeur-Export $k $b.Data[$k]))</td></tr>") }; [void]$h.Append('</table>') }
                 'txt' { [void]$h.Append("<p>$(Cell-Html $b.Data)</p>") }
                 'table' {
                     $rows = @($b.Data); if (-not $rows.Count) { [void]$h.Append('<p class="vide">Rien de détecté.</p>'); break }
                     $cols = $rows[0].PSObject.Properties.Name
                     [void]$h.Append('<div class="scroll"><table><tr>' + (($cols | ForEach-Object { "<th>$(E $_)</th>" }) -join '') + '</tr>')
-                    foreach ($r in $rows) { [void]$h.Append('<tr>' + (($cols | ForEach-Object { "<td>$(Cell-Html $r.$_)</td>" }) -join '') + '</tr>') }
+                    foreach ($r in $rows) { [void]$h.Append('<tr>' + (($cols | ForEach-Object { "<td>$(Cell-Html (Valeur-Export $_ $r.$_))</td>" }) -join '') + '</tr>') }
                     [void]$h.Append('</table></div>')
                 }
             }
@@ -1302,9 +1355,11 @@ function Exporter-Html {
     }
     $css = 'body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#0f1115;color:#e6e8ee}header{padding:26px 32px;background:linear-gradient(135deg,#1c2a4a,#0f1115)}header h1{margin:0}header p{margin:4px 0 0;color:#9aa3b2}main{max-width:1150px;margin:auto;padding:24px}section{background:#181b22;border:1px solid #262b36;border-radius:12px;padding:16px 22px;margin-bottom:16px}h2{margin:0 0 8px}h3{color:#6ea8ff;font-size:14px;margin:16px 0 6px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid #262b36}th{color:#9aa3b2}.kv th{width:240px}.scroll{overflow-x:auto}.barre{position:relative;background:#262a33;border-radius:6px;height:18px;max-width:340px}.rempli{height:100%;border-radius:6px}.rempli.vert{background:#2f9e5f}.rempli.orange{background:#c98a1b}.rempli.rouge{background:#c23b3b}.barre span{position:absolute;inset:0;text-align:center;font-size:12px;line-height:18px}.tvert{color:#4fd68a}.torange{color:#ffbe4d}.trouge{color:#ff6b6b}.alerte{padding:9px 14px;border-radius:8px;margin-bottom:6px}.alerte.vert{background:#163d2a}.alerte.orange{background:#43330f}.alerte.rouge{background:#4a1717}.vide{color:#9aa3b2}'
     $html = "<!DOCTYPE html><html lang=""fr""><head><meta charset=""utf-8""><title>Diagnostic $(E $env:COMPUTERNAME)</title><style>$css</style></head><body><header><h1>🔍 Diagnostic de $(E $env:COMPUTERNAME)</h1><p>$(E $script:InfoPC) · $(Get-Date -Format 'dd/MM/yyyy HH:mm')</p></header><main>$($h.ToString())</main></body></html>"
-    $f = Join-Path $DossRap ("Diagnostic_{0}_{1}.html" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HH-mm'))
+    $nomRapport = if ($Partage) { 'partage' } else { $env:COMPUTERNAME }
+    $f = Join-Path $DossRap ("Diagnostic_{0}_{1}.html" -f $nomRapport, (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'))
     [System.IO.File]::WriteAllText($f, $html, (New-Object System.Text.UTF8Encoding($true)))
-    if (Get-CimInstance Win32_Battery) { powercfg /batteryreport /output (Join-Path $DossRap ("Batterie_{0}_{1}.html" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HH-mm'))) | Out-Null }
+    # Le rapport de batterie de Windows contient le nom du PC : pas dans la version à partager
+    if (-not $Partage -and (Get-CimInstance Win32_Battery)) { powercfg /batteryreport /output (Join-Path $DossRap ("Batterie_{0}_{1}.html" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyy-MM-dd_HH-mm'))) | Out-Null }
     Statut "Rapport enregistré sur la clé : $f"
     Start-Process $f
 }
@@ -1313,6 +1368,8 @@ function Exporter-Html {
 #  ÉVÉNEMENTS
 # =====================================================================
 function Lancer-Analyse {
+    # Pendant l'analyse, la sécurité des ventilateurs ne tourne pas : on les remet en automatique
+    $timer.Stop(); Restaurer-Ventilos
     $Menu.Visibility = 'Hidden'; $BtnRescan.IsEnabled = $false; $BtnExport.IsEnabled = $false; $BtnRam.IsEnabled = $false
     $Contenu.Children.Clear(); $TxtTitre.Text = 'Analyse en cours…'
     [void]$Contenu.Children.Add((TB 'Analyse complète du PC en cours, ça prend 20 à 40 secondes…' 15 $C.doux))
@@ -1340,11 +1397,15 @@ function Lancer-Analyse {
     $Menu.SelectedIndex = 0
     $nb = $script:Alertes.Count
     Statut "Analyse terminée · $nb problème(s) détecté(s) · capteurs : $(if ($script:PC) { 'en direct' } else { 'module non installé' })"
+    $timer.Start()
 }
 
 $Menu.Add_SelectionChanged({ if ($Menu.SelectedItem) { Afficher-Page $Menu.SelectedItem } })
 $BtnRescan.Add_Click({ Lancer-Analyse })
-$BtnExport.Add_Click({ try { Exporter-Html } catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null } })
+$BtnExport.Add_Click({ try {
+        $r = [System.Windows.MessageBox]::Show("Vas-tu partager ce rapport ?`n`nOUI : je cache les numéros de série, les adresses réseau, le nom du PC et ton nom d'utilisateur.`nNON : rapport complet, à garder pour toi.", 'Exporter le rapport', 'YesNoCancel', 'Question')
+        if ($r -ne 'Cancel') { Exporter-Html -Partage:($r -eq 'Yes') }
+    } catch { [System.Windows.MessageBox]::Show("Erreur : $($_.Exception.Message)", 'Diagnostic PC') | Out-Null } })
 $BtnRam.Add_Click({
     $r = [System.Windows.MessageBox]::Show("Le test de la RAM de Windows va te proposer de REDÉMARRER le PC.`nLe test dure 10 à 20 minutes, puis le résultat s'affiche au retour sur Windows.`n`nContinuer ?", 'Test de la RAM', 'YesNo', 'Question')
     if ($r -eq 'Yes') { Start-Process mdsched.exe }
@@ -1369,7 +1430,7 @@ $win.Dispatcher.Add_UnhandledException({
     $e.Handled = $true
 })
 
-$win.Add_ContentRendered({ Lancer-Analyse; $timer.Start() })
+$win.Add_ContentRendered({ Lancer-Analyse })
 $win.Add_Closed({ $timer.Stop(); Restaurer-Ventilos; if ($script:PC) { try { $script:PC.Close() } catch {} } })
 
 try {

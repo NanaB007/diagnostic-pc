@@ -27,6 +27,8 @@ Menu a gauche :
 
 Boutons en bas a gauche :
 - Exporter le rapport : cree un rapport HTML dans Rapports\
+  L'appli demande si tu vas le partager : si oui, elle cache les
+  numeros de serie, les adresses reseau et le nom du PC.
 - Relancer l'analyse
 - Test complet de la RAM (Windows, redemarre le PC)
 
@@ -80,6 +82,8 @@ Page "Ventilos & temperatures" > "Controle des ventilateurs" :
 - "Auto" rend la main au PC, "Tout remettre en automatique"
 - Securite : tout repasse en automatique quand l'appli se ferme,
   ou tout seul si le CPU depasse 90 C ou la carte graphique 88 C.
+- Si la temperature du CPU n'est pas lisible, le reglage manuel
+  est bloque.
 Marche sur la plupart des PC fixes (avec PawnIO) et certaines
 cartes graphiques. Sur la plupart des PC portables, ce n'est pas
 possible sans reglage specifique au modele.

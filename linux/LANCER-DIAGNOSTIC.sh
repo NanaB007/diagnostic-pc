@@ -27,7 +27,7 @@ nettoyer() {
 trap nettoyer EXIT INT TERM HUP
 
 if [ "$(id -u)" -eq 0 ]; then
-  DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" &
+  DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" --lanceur $$ &
   PID=$!
 else
   echo
@@ -35,10 +35,10 @@ else
   echo "Il sert a lire la RAM, la sante des disques et le pare-feu."
   echo "(Si tu ne le connais pas, appuie 3 fois sur Entree : l'appli marchera quand meme.)"
   if sudo -v; then
-    sudo DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" &
+    sudo DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" --lanceur $$ &
   else
     echo "-> Lancement sans droits administrateur."
-    DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" &
+    DIAG_BUREAU="$BUREAU" python3 "$APP" --url-file "$URLFILE" --lanceur $$ &
   fi
   PID=$!
 fi
