@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Diagnostic PC - Linux</title>
 <style>
-:root{--bg:#09090b;--card:#111113;--bord:#27272a;--txt:#fafafa;--muted:#a1a1aa;--ok:#22c55e;--warn:#eab308;--bad:#ef4444;--info:#60a5fa;--fan:#60a5fa}
+:root{--bg:#09090b;--card:#111113;--bord:#27272a;--txt:#fafafa;--muted:#a1a1aa;--ok:#22c55e;--warn:#eab308;--bad:#ef4444;--info:#60a5fa;--fan:#2dd4bf;--survol:#18181b;--choisi:#27272a;--prim:#fafafa;--surprim:#09090b;--courbe:#fafafa;--gpu:#eab308}
+:root.clair{--bg:#fff;--card:#fff;--bord:#e4e4e7;--txt:#09090b;--muted:#52525b;--ok:#15803d;--warn:#a16207;--bad:#b91c1c;--info:#1d4ed8;--fan:#0f766e;--survol:#f4f4f5;--choisi:#e4e4e7;--prim:#09090b;--surprim:#fff;--courbe:#09090b;--gpu:#a16207}
+:root.bleu{--prim:#2563eb;--surprim:#fff;--courbe:#3b82f6}
+:root.violet{--prim:#7c3aed;--surprim:#fff;--courbe:#8b5cf6}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Ubuntu,sans-serif;letter-spacing:.01em}
 .app{display:flex;min-height:100vh}
@@ -13,16 +16,16 @@ nav{width:240px;flex:none;border-right:1px solid var(--bord);padding:20px 12px;p
 nav h1{font-size:17px;margin:0 8px 2px}
 nav .sous{color:var(--muted);font-size:13px;margin:0 8px 18px}
 nav button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--muted);font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;cursor:pointer}
-nav button:hover{background:#18181b;color:var(--txt)}
-nav button.actif{background:#27272a;color:var(--txt);font-weight:600}
+nav button:hover{background:var(--survol);color:var(--txt)}
+nav button.actif{background:var(--choisi);color:var(--txt);font-weight:600}
 nav .sep{height:1px;background:var(--bord);margin:12px 6px}
 main{flex:1;padding:24px 32px 60px;max-width:1150px}
 .haut{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
 .haut h2{margin:0;font-size:24px;flex:1}
-.btn{background:var(--txt);color:#09090b;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
-.btn.sec{background:#18181b;color:var(--txt);border:1px solid var(--bord)}
+.btn{background:var(--prim);color:var(--surprim);border:0;border-radius:8px;padding:9px 16px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.btn.sec{background:var(--survol);color:var(--txt);border:1px solid var(--bord)}
 .btn:disabled{opacity:.5;cursor:default}
-.aide{border:1px dashed #3f3f46;border-radius:10px;padding:10px 14px;color:var(--muted);margin-bottom:18px;font-size:15px}
+.aide{border:1px dashed var(--muted);border-radius:10px;padding:10px 14px;color:var(--muted);margin-bottom:18px;font-size:15px}
 .aide b{color:var(--txt)}
 .carte{background:var(--card);border:1px solid var(--bord);border-radius:12px;padding:18px;margin-bottom:18px}
 .carte h3{margin:0 0 12px;font-size:16px}
@@ -44,12 +47,18 @@ canvas{width:100%;height:260px;display:block}
 .check .ic{flex:none;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px}
 .ic.ok{background:#14532d;color:#86efac}.ic.warn{background:#713f12;color:#fde047}.ic.bad{background:#7f1d1d;color:#fca5a5}.ic.info{background:#1e3a8a;color:#bfdbfe}
 .check .d{color:var(--muted);font-size:14px}
-pre{background:#000;border:1px solid var(--bord);border-radius:8px;padding:12px;white-space:pre-wrap;font-size:13px;max-height:360px;overflow:auto}
+pre{background:var(--survol);border:1px solid var(--bord);border-radius:8px;padding:12px;white-space:pre-wrap;font-size:13px;max-height:360px;overflow:auto}
 .charge{display:flex;flex-direction:column;align-items:center;justify-content:center;height:60vh;gap:14px;color:var(--muted)}
-.rond{width:42px;height:42px;border:4px solid #27272a;border-top-color:var(--txt);border-radius:50%;animation:t 1s linear infinite}
+.rond{width:42px;height:42px;border:4px solid var(--bord);border-top-color:var(--txt);border-radius:50%;animation:t 1s linear infinite}
 @keyframes t{to{transform:rotate(360deg)}}
-.toast{position:fixed;bottom:20px;right:20px;background:var(--txt);color:#09090b;padding:12px 16px;border-radius:10px;font-weight:600;display:none;max-width:420px}
-.toast a{color:#1d4ed8}
+.toast{position:fixed;bottom:20px;right:20px;background:var(--txt);color:var(--bg);padding:12px 16px;border-radius:10px;font-weight:600;display:none;max-width:420px}
+.toast a{color:inherit}
+.verdict{font-size:28px;font-weight:700}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--bad)}
+.quoi{margin-top:4px;font-size:15px}
+.choix{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
+.btn:focus-visible,nav button:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+@media(max-width:760px){.app{display:block}nav{width:auto;height:auto;position:static;border-right:0;border-bottom:1px solid var(--bord)}main{padding:18px 16px 60px}}
+@media(prefers-reduced-motion:reduce){.rond{animation-duration:4s}}
 .alerte{background:#450a0a;border:1px solid #7f1d1d;color:#fecaca;border-radius:10px;padding:10px 14px;margin-bottom:16px;display:none;font-weight:600}
 </style>
 </head>
@@ -60,6 +69,7 @@ pre{background:#000;border:1px solid var(--bord);border-radius:8px;padding:12px;
     <div class="sous">Version Linux</div>
     <button data-p="live" class="actif">📈 En direct</button>
     <button data-p="checklist">✅ Checklist</button>
+    <button data-p="outils">🧪 Outils et réglages</button>
     <button data-p="pilotes">🔧 Réparer les pilotes</button>
     <div class="sep"></div>
     <div id="navScan"></div>
@@ -71,6 +81,7 @@ pre{background:#000;border:1px solid var(--bord);border-radius:8px;padding:12px;
     <div class="haut">
       <h2 id="titre">En direct</h2>
       <button class="btn sec" id="btnRescan">↻ Relancer l'analyse</button>
+      <button class="btn sec" id="btnCopier">📋 Copier le résumé</button>
       <button class="btn" id="btnExport">⬇ Exporter le rapport</button>
     </div>
     <div id="page"></div>
@@ -111,6 +122,7 @@ function rendre() {
   const P = $('page');
   if (page === 'live') { $('titre').textContent = 'En direct'; return pageLive(P); }
   if (page === 'checklist') { $('titre').textContent = 'Checklist'; return pageChecklist(P); }
+  if (page === 'outils') { $('titre').textContent = 'Outils et réglages'; return pageOutils(P); }
   if (page === 'pilotes') { $('titre').textContent = 'Réparer les pilotes'; return pagePilotes(P); }
   const s = scan && scan.sections.find(x => x.id === page);
   if (!s) { P.innerHTML = '<div class="charge"><div class="rond"></div>Analyse en cours…</div>'; return; }
@@ -133,8 +145,9 @@ function pageLive(P) {
       <div class="aide">👉 Les valeurs se mettent à jour <b>toutes les 1,5 secondes</b>. La courbe montre les 5 dernières minutes.</div>
       <div class="tuiles" id="tuiles"></div>
       <div class="carte"><h3>Courbe</h3><canvas id="cv"></canvas>
-        <div class="leg"><span><i style="background:#fafafa"></i>Température CPU (°C)</span>
-        <span><i style="background:#a1a1aa"></i>Utilisation CPU (%)</span>
+        <div class="leg"><span><i style="background:var(--courbe)"></i>Température CPU (°C)</span>
+        <span><i style="background:var(--gpu)"></i>Température GPU (°C)</span>
+        <span><i style="background:var(--muted)"></i>Utilisation CPU (%, pointillés)</span>
         <span><i style="background:var(--fan)"></i>Ventilateur (tr/min, échelle de droite)</span></div></div>
       <div id="sansFan"></div>
       <div class="carte"><h3>Toutes les températures</h3><div id="tTemps"></div></div>
@@ -180,7 +193,8 @@ function dessiner() {
   const g = c.getContext('2d'); g.scale(dpr, dpr);
   const gl = 44, gr = 64, gt = 10, gb = 22, w = W - gl - gr, h = Hh - gt - gb;
   const rpmMax = Math.max(1000, ...hist.map(p => p.fan || 0)) * 1.2;
-  g.font = '12px system-ui'; g.fillStyle = '#a1a1aa'; g.strokeStyle = '#27272a'; g.lineWidth = 1;
+  const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  g.font = '12px system-ui'; g.fillStyle = css('--muted'); g.strokeStyle = css('--bord'); g.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const y = gt + h * i / 4;
     g.beginPath(); g.moveTo(gl, y); g.lineTo(gl + w, y); g.stroke();
@@ -197,19 +211,70 @@ function dessiner() {
     });
     g.stroke(); g.setLineDash([]);
   };
-  trace('cpu_usage', 100, '#a1a1aa', [6, 4]);
-  trace('fan', rpmMax, '#60a5fa', []);
-  trace('cpu_temp', 100, '#fafafa', []);
+  trace('cpu_usage', 100, css('--muted'), [6, 4]);
+  trace('gpu_temp', 100, css('--gpu'), []);
+  trace('fan', rpmMax, css('--fan'), []);
+  trace('cpu_temp', 100, css('--courbe'), []);
 }
 
 function pageChecklist(P) {
   if (!checks) { P.innerHTML = '<div class="charge"><div class="rond"></div>Vérification…</div>'; return; }
   const sym = {ok: '✓', warn: '!', bad: '✕', info: 'i'};
   const nb = k => checks.items.filter(i => i.etat === k).length;
-  P.innerHTML = `<div class="aide">👉 Mise à jour automatique toutes les 6 secondes.
+  const v = checks.verdict, ev = scan && scan.pret && scan.evolution;
+  P.innerHTML = `<div class="carte"><div class="verdict ${v.etat}">${esc(v.titre)}</div><div class="note">${esc(v.detail)}</div></div>
+    <div class="aide">👉 Mise à jour automatique toutes les 6 secondes.
     <b style="color:var(--ok)">✓ ${nb('ok')} OK</b> · <b style="color:var(--warn)">! ${nb('warn')} à surveiller</b> ·
     <b style="color:var(--bad)">✕ ${nb('bad')} problème(s)</b></div><div class="carte">` +
-    checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div></div></div>`).join('') + '</div>';
+    checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div>${i.conseil ? `<div class="quoi">👉 <b>Que faire :</b> ${esc(i.conseil)}</div>` : ''}</div></div>`).join('') + '</div>' +
+    (!ev ? '' : `<div class="carte"><h3>📈 Évolution${ev.depuis ? ' depuis le ' + esc(ev.depuis) : ''}</h3>` + (ev.lignes.length
+      ? '<table><tr><th>Mesure</th><th>Avant</th><th>Maintenant</th><th>Évolution</th></tr>' + ev.lignes.map(l => `<tr><td>${esc(l.mesure)}</td><td>${esc(l.avant)}</td><td>${esc(l.maintenant)}</td><td style="color:var(--${l.etat})">${esc(l.ecart)}</td></tr>`).join('') + '</table>'
+      : `<p class="note">${ev.depuis ? 'Rien à comparer pour le moment.' : 'Première analyse de ce PC. Relance l\'appli un autre jour : tu verras ici ce qui a changé.'}</p>`) + '</div>');
+}
+
+// ---------- Outils et réglages ----------
+let outils = null, reglages = {theme: 'pc', couleur: 'noir'}, netEnCours = false;
+const prefClair = matchMedia('(prefers-color-scheme: light)');
+function appliquerTheme() {
+  const c = document.documentElement.classList;
+  c.toggle('clair', reglages.theme === 'clair' || (reglages.theme === 'pc' && prefClair.matches));
+  c.toggle('bleu', reglages.couleur === 'bleu'); c.toggle('violet', reglages.couleur === 'violet');
+  dessiner();
+}
+prefClair.addEventListener('change', appliquerTheme);
+const etatHtml = l => `<div class="check"><div class="ic ${l.etat}">${{ok: '✓', warn: '!', bad: '✕', info: 'i'}[l.etat]}</div><div><div>${esc(l.label)}</div><div class="d">${esc(l.detail)}</div></div></div>`;
+
+function pageOutils(P) {
+  if (!outils) { P.innerHTML = '<div class="charge"><div class="rond"></div>Chargement…</div>'; suivreOutils(); return; }
+  const f = outils.froid;
+  const groupe = (cle, titre, opts) => `<div class="note">${titre}</div><div class="choix">` + opts.map(([v, t]) =>
+    `<button class="btn ${reglages[cle] === v ? '' : 'sec'}" data-cle="${cle}" data-v="${v}" aria-pressed="${reglages[cle] === v}">${reglages[cle] === v ? '✓ ' : ''}${t}</button>`).join('') + '</div>';
+  P.innerHTML = `
+    <div class="carte"><h3>🌡 Test de refroidissement (1 minute)</h3>
+      <p class="note">Fait travailler le processeur à fond et regarde s'il reste au frais. Le test s'arrête tout seul à 95 °C. Ferme d'abord tes jeux et tes logiciels.</p>
+      ${f.en_cours ? `<p class="verdict">${n(f.temp, '°C')} <small style="font-size:16px;color:var(--muted)">encore ${f.reste} s, maximum ${n(f.max)} °C</small></p><button class="btn sec" id="bStop">■ Arrêter le test</button>`
+        : outils.mesurable ? '<p><button class="btn" id="bFroid">▶ Lancer le test</button></p>' : '<p class="aide">👉 La température du processeur n\'est pas lue sur ce PC : le test est bloqué.</p>'}
+      ${f.resultat ? etatHtml({label: 'Résultat', ...f.resultat}) : ''}${f.message ? `<p class="note">${esc(f.message)}</p>` : ''}</div>
+    <div class="carte"><h3>🌐 Test de connexion (10 secondes)</h3>
+      <p class="note">Montre si les coupures ou les lags viennent du Wi-Fi, de la box ou d'internet. Envoie quelques petits signaux à ta box et au serveur public 1.1.1.1.</p>
+      <p><button class="btn" id="bNet" ${netEnCours ? 'disabled' : ''}>${netEnCours ? 'Test en cours…' : '▶ Tester la connexion'}</button></p>${outils.net.lignes.map(etatHtml).join('')}</div>
+    <div class="carte"><h3>🎨 Apparence</h3>
+      ${groupe('theme', 'Thème', [['pc', 'Comme le PC'], ['sombre', 'Sombre'], ['clair', 'Clair']])}
+      ${groupe('couleur', 'Couleur des boutons et de la courbe', [['noir', 'Noir et blanc'], ['bleu', 'Bleu'], ['violet', 'Violet']])}</div>`;
+  const clic = (id, f) => { if ($(id)) $(id).onclick = f; };
+  clic('bFroid', async () => { const r = await api('/api/froid/lancer', {}); if (!r.ok) toast(esc(r.message)); suivreOutils(); });
+  clic('bStop', async () => { await api('/api/froid/arreter', {}); suivreOutils(); });
+  clic('bNet', async () => { netEnCours = true; pageOutils(P); try { outils.net = await api('/api/connexion', {}); } catch (e) { toast('✕ Le test a échoué.'); } netEnCours = false; if (page === 'outils') pageOutils(P); });
+  P.querySelectorAll('[data-cle]').forEach(b => b.onclick = async () => {
+    reglages = await api('/api/reglages', {[b.dataset.cle]: b.dataset.v}); appliquerTheme(); pageOutils(P);
+  });
+}
+let suiviOutils = null;
+async function suivreOutils() {
+  clearTimeout(suiviOutils);
+  try { outils = await api('/api/outils'); } catch (e) { if (!ferme) suiviOutils = setTimeout(suivreOutils, 1500); return; }
+  if (page === 'outils') pageOutils($('page'));
+  if (outils.froid.en_cours) suiviOutils = setTimeout(suivreOutils, 1000);
 }
 
 function pagePilotes(P) {
@@ -259,7 +324,7 @@ function majAlerte() {
     a.style.cssText = 'display:block';
     a.textContent = '⚠ Le PC est très chaud ! Ferme les programmes lourds et vérifie que les aérations ne sont pas bouchées.';
   } else if (scan && scan.pret && !scan.root) {
-    a.style.cssText = 'display:block;background:#1e293b;border-color:#334155;color:#cbd5e1';
+    a.style.cssText = 'display:block;background:var(--survol);border-color:var(--bord);color:var(--txt)';
     a.textContent = "ℹ L'appli tourne sans le mot de passe administrateur : la RAM détaillée, la santé des disques et le pare-feu ne sont pas lus.";
   } else a.style.cssText = '';
 }
@@ -269,7 +334,7 @@ async function boucleLive() {
   // Un raté isolé ne ferme plus l'appli : il en faut 4 de suite
   try { live = await api('/api/live'); rates = 0; }
   catch (e) { return ++rates >= 4 ? horsLigne() : void setTimeout(boucleLive, 1500); }
-  hist.push({t: live.t, cpu_temp: live.cpu_temp, cpu_usage: live.cpu_usage, fan: plusRapide(live.fans)?.rpm ?? null});
+  hist.push({t: live.t, cpu_temp: live.cpu_temp, gpu_temp: live.gpu_temp, cpu_usage: live.cpu_usage, fan: plusRapide(live.fans)?.rpm ?? null});
   if (hist.length > MAXH) hist.shift();
   majAlerte();
   majLive();
@@ -278,7 +343,7 @@ async function boucleLive() {
 }
 function horsLigne() {
   ferme = true;
-  document.body.innerHTML = '<div class="charge" style="color:#fafafa">L\'appli est fermée. Tu peux fermer cet onglet.</div>';
+  document.body.innerHTML = '<div class="charge" style="color:var(--txt)">L\'appli est fermée. Tu peux fermer cet onglet.</div>';
 }
 
 $('btnExport').onclick = async () => {
@@ -289,10 +354,15 @@ $('btnExport').onclick = async () => {
     toast(`✓ Rapport enregistré : ${esc(r.chemin)}<br><a target="_blank" href="/rapport?f=${encodeURIComponent(r.fichier)}&k=${encodeURIComponent(K)}">Ouvrir le rapport</a>`, 12000);
   } catch (e) { toast('✕ Le rapport n\'a pas pu être créé.'); } finally { $('btnExport').disabled = false; }
 };
+$('btnCopier').onclick = async () => {
+  try { await navigator.clipboard.writeText((await api('/api/resume')).texte); toast('✓ Résumé copié : colle-le où tu veux avec Ctrl + V. Il ne contient pas le nom du PC.'); }
+  catch (e) { toast('✕ La copie a échoué, réessaie.'); }
+};
 $('btnRescan').onclick = async () => { await api('/api/rescan', {}); scan = null; majNav(); rendre(); setTimeout(boucleScan, 500); };
 $('btnQuit').onclick = async () => { if (!confirm('Fermer l\'appli ?')) return; try { const r = await api('/api/quitter', {}); if (!r.ok) return toast(esc(r.message)); } catch (e) {} horsLigne(); };
 window.addEventListener('resize', dessiner);
 
+api('/api/reglages').then(r => { reglages = r; appliquerTheme(); }).catch(() => {});
 rendre(); boucleScan(); boucleLive();
 </script>
 </body>

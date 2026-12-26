@@ -48,7 +48,7 @@ foreach ($p in $NomsPages) {
 }
 
 # ---- Conseils, verdict, evolution
-$sans = @([regex]::Matches($code, "Alerte '(?:rouge|orange)' \(?['""]([^'""]+)") | ForEach-Object { $_.Groups[1].Value -replace '\$\([^)]*\)+|\{0[^}]*\}', 'X' } | Where-Object { -not (Conseil $_) })
+$sans = @([regex]::Matches($code, "Alerte '(?:rouge|orange)' \(?(?:'((?:[^']|'')+)'|""([^""]+))") | ForEach-Object { ($_.Groups[1].Value + $_.Groups[2].Value) -replace '\$\([^)]*\)+|\{0[^}]*\}', 'X' } | Where-Object { -not (Conseil $_) })
 Verifier "un conseil pour chaque alerte $($sans -join ' | ')" (-not $sans.Count)
 $m1 = '{"Batterie":90,"Libre":40,"Usure":[{"Nom":"SSD A","Val":3}],"Plantages":0,"Alertes":1}' | ConvertFrom-Json
 $m2 = '{"Batterie":85,"Libre":40,"Usure":[{"Nom":"SSD A","Val":4}],"Plantages":0,"Alertes":0}' | ConvertFrom-Json

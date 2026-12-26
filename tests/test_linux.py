@@ -44,6 +44,66 @@ class Fonctions(unittest.TestCase):
         self.assertEqual(self._ventilos([0, 0]), "warn")
 
 
+    def test_conseil_pour_chaque_controle(self):
+        with open(d.__file__, encoding="utf-8") as f:
+            code = f.read().split("def controles():")[1].split("# Test de refroidissement")[0]
+        labels = set(d.re.findall(r'add\("([^"]+)"', code)) - {"Analyse complète", "Droits administrateur"}
+        self.assertEqual(labels - set(d.CONSEILS), set())
+
+    def test_verdict(self):
+        self.assertEqual(d.verdict([{"etat": "ok"}, {"etat": "info"}])["etat"], "ok")
+        self.assertEqual(d.verdict([{"etat": "warn"}, {"etat": "bad"}])["etat"], "bad")
+
+    def test_evolution(self):
+        r = d.comparer({"batterie": 90, "libre": 40, "usure": {"sda": 3}}, {"batterie": 85, "libre": 40, "usure": {"sda": 4}})
+        self.assertEqual([(x["ecart"], x["etat"]) for x in r], [("-5 %", "warn"), ("Stable", "ok"), ("+1 %", "warn")])
+        self.assertEqual(d.comparer({}, {"batterie": None}), [])
+
+    def test_evolution_garde_un_jour(self):
+        with tempfile.TemporaryDirectory() as t:
+            ancien, d.RAPPORTS = d.RAPPORTS, t
+            try:
+                self.assertIsNone(d.suivre_evolution("2026-01-01")["depuis"])
+                d.suivre_evolution("2026-01-05")
+                self.assertEqual(d.suivre_evolution("2026-01-05")["depuis"], "01/01/2026")
+                with open(os.path.join(t, os.listdir(t)[0])) as f:
+                    self.assertEqual(len(f.readlines()), 2)
+            finally:
+                d.RAPPORTS = ancien
+
+    def test_ping(self):
+        m = d.lire_ping("time=10.0 ms\ntime=14.0 ms\n4 packets transmitted, 2 received, 50% packet loss")
+        self.assertEqual((m["moy"], m["gigue"], m["perte"]), (12.0, 4.0, 50.0))
+        self.assertEqual(d.ligne_ping("x", d.lire_ping(""), 60)["etat"], "warn")
+
+    def _froid(self, temps, duree=3):
+        ancien, suite = d.lire_live, iter(temps)
+        dernier = [None]
+
+        def faux():
+            dernier[0] = next(suite, dernier[0])
+            return {"cpu_temp": dernier[0]}
+        d.lire_live = faux
+        try:
+            r = d.lancer_test_froid(duree, 0.1)
+            for _ in range(100):
+                if not d.TEST_FROID["en_cours"]:
+                    break
+                time.sleep(0.1)
+            return r, dict(d.TEST_FROID)
+        finally:
+            d.lire_live = ancien
+            d.TEST_FROID["resultat"] = None
+
+    def test_refroidissement(self):
+        self.assertFalse(self._froid([None])[0]["ok"])
+        self.assertEqual(self._froid([50, 60, 72], 1)[1]["resultat"]["detail"], "Très bon (72 °C au maximum)")
+        debut = time.monotonic()
+        self.assertEqual(self._froid([50, 96], 30)[1]["resultat"]["etat"], "bad")
+        self.assertLess(time.monotonic() - debut, 5)
+        self.assertIn("plus lue", self._froid([50, 60, None], 30)[1]["message"])
+
+
 class Serveur(unittest.TestCase):
     def setUp(self):
         self.lanceur = subprocess.Popen(["sleep", "300"])
@@ -80,6 +140,11 @@ class Serveur(unittest.TestCase):
         self.assertEqual(len(scan["sections"]), len(d.ANALYSES))
         self.assertFalse([s["id"] for s in scan["sections"] if any("n'a pas pu" in n for n in s["notes"])])
         self.assertTrue(self.api("/api/checklist")["items"])
+        self.assertIn("Processeur", self.api("/api/resume")["texte"])
+        self.assertIn("lignes", self.api("/api/connexion", {}))
+        avant = self.api("/api/reglages")
+        self.assertEqual(self.api("/api/reglages", {"theme": "clair", "couleur": "<x>"})["theme"], "clair")
+        self.assertEqual(self.api("/api/reglages", avant), avant)
         r = self.api("/api/export", {"historique": [], "masquer": True})
         try:
             with open(r["chemin"], encoding="utf-8") as fh:

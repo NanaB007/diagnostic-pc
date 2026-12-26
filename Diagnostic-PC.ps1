@@ -90,7 +90,7 @@ function Verdict {
 # Évolution : compare l'analyse du jour à la dernière faite un autre jour sur ce PC
 function Comparer-Mesures($avant, $apres) {
     function Ecart($nom, $a, $b, $unite, $mieuxHaut) {
-        if ($null -eq $a -or $null -eq $b) { return }
+        if ($a -isnot [ValueType] -or $b -isnot [ValueType]) { return }   # pas de batterie, par exemple
         $diff = [math]::Round([double]$b - [double]$a)
         $txt = if ($diff -eq 0) { 'Stable' } else { '{0}{1}{2}' -f $(if ($diff -gt 0) { '+' } else { '' }), $diff, $unite }
         $bon = ($diff -gt 0) -eq $mieuxHaut
@@ -517,7 +517,7 @@ function Scan-Tout {
         'Batterie'         = $(if ($bat) { 'Oui' } else { 'Non' })
     })
     Suivre-Evolution @{
-        Batterie = $(if ($design -and $plein) { [math]::Min(100, $plein / $design * 100) }); Libre = $freePct
+        Batterie = $(if ($design -and $plein) { [math]::Min(100, $plein / $design * 100) } else { $null }); Libre = $freePct
         Usure = @($usures); Plantages = $crashs.Count; Alertes = $script:Alertes.Count
     } "$($bios.SerialNumber)|$($mb.SerialNumber)|$env:COMPUTERNAME"
 }

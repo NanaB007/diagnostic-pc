@@ -7,6 +7,7 @@ Aucune dependance : seulement Python 3 et les outils deja presents sur le system
 Lance-le avec LANCER-DIAGNOSTIC.sh (droits administrateur = plus d'informations).
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.1"
+VERSION = "2.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -94,6 +95,16 @@ def log_erreur(ou):
         with open(os.path.join(RAPPORTS, "erreurs-linux.log"), "a", encoding="utf-8") as f:
             f.write("[%s] %s\n%s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), ou,
                                        traceback.format_exc()))
+    except Exception:
+        pass
+
+
+def rendre_a_l_utilisateur(chemin):
+    """Un fichier créé en administrateur doit rester lisible et supprimable par l'utilisateur."""
+    try:
+        os.chmod(chemin, 0o644)
+        if IS_ROOT and os.environ.get("SUDO_UID"):
+            os.chown(chemin, int(os.environ["SUDO_UID"]), int(os.environ.get("SUDO_GID", "-1")))
     except Exception:
         pass
 
@@ -291,6 +302,7 @@ def s_stockage():
     s = section("stockage", "Stockage (disques)")
     RAW["smart"] = []
     RAW["smart_alertes"] = []
+    RAW["usure"] = {}
     try:
         data = json.loads(run(["lsblk", "-J", "-b", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE,RM"]) or "{}")
     except Exception:
@@ -321,6 +333,7 @@ def s_stockage():
                 nv = sm.get("nvme_smart_health_information_log", {})
                 if "percentage_used" in nv:
                     usure = "%s %%" % nv["percentage_used"]
+                    RAW["usure"][nom] = nv["percentage_used"]
                 alertes = alertes_smart(sm)
                 if alertes:
                     RAW["smart_alertes"].append((nom, alertes))
@@ -533,7 +546,7 @@ def s_logiciels():
 ANALYSES = [s_systeme, s_machine, s_cpu, s_ram, s_gpu, s_stockage, s_reseau, s_batterie,
             s_peripheriques, s_securite, s_logiciels]
 
-ETAT_SCAN = {"pret": False, "etape": "", "sections": [], "date": ""}
+ETAT_SCAN = {"pret": False, "etape": "", "sections": [], "date": "", "evolution": None}
 VERROU = threading.Lock()
 
 
@@ -559,9 +572,69 @@ def lancer_scan():
             sec = section(f.__name__[2:], f.__name__[2:].capitalize())
             sec["notes"].append("Cette partie n'a pas pu être lue (voir Rapports/erreurs-linux.log).")
             res.append(sec)
+    try:
+        evolution = suivre_evolution()
+    except Exception:
+        log_erreur("evolution")
+        evolution = None
     with VERROU:
-        ETAT_SCAN.update({"pret": True, "etape": "", "sections": res,
+        ETAT_SCAN.update({"pret": True, "etape": "", "sections": res, "evolution": evolution,
                           "date": datetime.now().strftime("%d/%m/%Y %H:%M")})
+
+
+# --------------------------------------------------------------------------
+# Évolution : compare avec la dernière analyse faite un autre jour sur ce PC
+# --------------------------------------------------------------------------
+
+
+def comparer(avant, apres):
+    lignes = []
+
+    def ecart(nom, a, b, unite, mieux_haut):
+        if nombre(a) is None or nombre(b) is None:
+            return
+        diff = round(b - a)
+        bon = diff == 0 or (diff > 0) == mieux_haut
+        lignes.append({"mesure": nom, "avant": "%d%s" % (round(a), unite), "maintenant": "%d%s" % (round(b), unite),
+                       "ecart": "Stable" if diff == 0 else "%+d%s" % (diff, unite), "etat": "ok" if bon else "warn"})
+
+    ecart("Santé de la batterie", avant.get("batterie"), apres.get("batterie"), " %", True)
+    ecart("Espace libre (système)", avant.get("libre"), apres.get("libre"), " %", True)
+    for disque, val in (apres.get("usure") or {}).items():
+        ecart("Usure du disque " + disque, (avant.get("usure") or {}).get(disque), val, " %", False)
+    ecart("Appareils sans pilote", avant.get("sans_pilote"), apres.get("sans_pilote"), "", False)
+    ecart("Services en échec", avant.get("services"), apres.get("services"), "", False)
+    return lignes
+
+
+def suivre_evolution(jour=None):
+    jour = jour or datetime.now().strftime("%Y-%m-%d")
+    bat = RAW.get("batteries") or [{}]
+    mesure = {"jour": jour, "batterie": bat[0].get("sante"), "libre": RAW.get("racine_libre"),
+              "usure": RAW.get("usure") or {},
+              "sans_pilote": len(RAW["sans_pilote"]) if RAW.get("sans_pilote") is not None else None,
+              "services": len(RAW["services_echec"]) if RAW.get("services_echec") is not None else None}
+    ident = hashlib.sha256((rd("/etc/machine-id") or socket.gethostname()).encode()).hexdigest()[:12]
+    f = os.path.join(RAPPORTS, "historique-linux-%s.jsonl" % ident)
+    passe = []
+    for ligne in rd(f).splitlines():
+        try:
+            m = json.loads(ligne)
+            if isinstance(m, dict) and m.get("jour") and m["jour"] != jour:
+                passe.append(m)
+        except ValueError:
+            pass
+    try:   # une mesure par jour, 100 jours gardés
+        os.makedirs(RAPPORTS, exist_ok=True)
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in passe[-99:] + [mesure]))
+        rendre_a_l_utilisateur(f)
+    except OSError:
+        pass   # clé en lecture seule
+    if not passe:
+        return {"depuis": None, "lignes": []}
+    depuis = "/".join(reversed(str(passe[-1]["jour"]).split("-")))
+    return {"depuis": depuis, "lignes": comparer(passe[-1], mesure)}
 
 
 # --------------------------------------------------------------------------
@@ -681,7 +754,42 @@ def mesurer():
 # --------------------------------------------------------------------------
 
 
+# Une solution simple pour chaque point à surveiller
+CONSEILS = {
+    "Température du processeur": "Enlève la poussière et dégage les aérations. Ferme les programmes lourds.",
+    "Température de la carte graphique": "Dégage les aérations et vérifie que ses ventilateurs tournent.",
+    "Vitesse des ventilateurs": "Écoute si un ventilateur tourne. Sinon, éteins le PC et vérifie son branchement.",
+    "Mémoire utilisée": "Ferme les programmes inutiles. Si ça revient souvent, ajoute de la RAM.",
+    "Santé des disques (SMART)": "Copie tes fichiers importants sur un autre disque et prévois de remplacer celui-ci.",
+    "Espace libre sur le disque système": "Vide la corbeille, puis tape dans un terminal : sudo apt autoremove",
+    "Santé de la batterie": "L'autonomie a baissé. La batterie peut être remplacée ; si elle gonfle, n'utilise plus le PC.",
+    "Pilotes": "Va dans la page « Réparer les pilotes ».",
+    "Erreurs du noyau depuis le démarrage": "Quelques erreurs sont courantes. Si le PC bugue, regarde la page Périphériques.",
+    "Services du système": "Redémarre le PC. Si l'échec revient, cherche le nom du service sur internet.",
+    "Mises à jour": "Ouvre « Mise à jour des logiciels » et installe tout.",
+    "Pare-feu": "Pour l'activer, tape dans un terminal : sudo ufw enable",
+    "Test de refroidissement": "Enlève la poussière. Si rien ne change, la pâte thermique est peut-être à refaire.",
+}
+
+
+def verdict(items):
+    graves = sum(1 for i in items if i["etat"] == "bad")
+    autres = sum(1 for i in items if i["etat"] == "warn")
+    if graves:
+        return {"etat": "bad", "titre": "Problème à régler", "detail": "%d important(s), %d à surveiller" % (graves, autres)}
+    if autres:
+        return {"etat": "warn", "titre": "À surveiller", "detail": "%d point(s) à surveiller, rien de grave" % autres}
+    return {"etat": "ok", "titre": "Bon état", "detail": "Aucun problème détecté"}
+
+
 def checklist():
+    items = controles()
+    for i in items:
+        i["conseil"] = CONSEILS.get(i["label"], "") if i["etat"] in ("warn", "bad") else ""
+    return {"items": items, "verdict": verdict(items)}
+
+
+def controles():
     L = lire_live()
     items = []
 
@@ -710,7 +818,7 @@ def checklist():
         add("Mémoire utilisée", "ok" if r < 85 else ("warn" if r < 95 else "bad"), ("%s %%" % r).replace(".", ","))
     if not ETAT_SCAN["pret"]:
         add("Analyse complète", "info", "En cours...")
-        return {"items": items}
+        return items
     sm = RAW.get("smart", [])
     if sm:
         mauvais = [n for n, ok in sm if not ok]
@@ -751,9 +859,182 @@ def checklist():
     pf = RAW.get("parefeu")
     if pf in ("Activé", "Désactivé"):
         add("Pare-feu", "ok" if pf == "Activé" else "warn", pf)
+    fr = TEST_FROID["resultat"]
+    if fr:
+        add("Test de refroidissement", fr["etat"], fr["detail"])
     if not IS_ROOT:
         add("Droits administrateur", "info", "Lancé sans mot de passe : certaines vérifications manquent")
-    return {"items": items}
+    return items
+
+
+# --------------------------------------------------------------------------
+# Test de refroidissement
+# --------------------------------------------------------------------------
+TEST_FROID = {"en_cours": False, "reste": 0, "temp": None, "depart": None, "max": None, "message": "", "resultat": None}
+_STOP_FROID = threading.Event()
+# Double sécurité : chaque processus s'arrête seul à l'heure prévue, ou si l'appli disparaît
+_TRAVAIL = ("import os,sys,time\nfin=time.monotonic()+float(sys.argv[1]);p=os.getppid();x=1.1\n"
+            "while time.monotonic()<fin and os.getppid()==p:\n for i in range(200000): x=(x*1.7+i)%97.3\n")
+TEMP_STOP = 95
+
+
+def juger_froid(maxi, arret):
+    m = "%d °C au maximum" % round(maxi)
+    if arret:
+        return {"etat": "bad", "detail": "Trop chaud, test arrêté par sécurité (%s)" % m}
+    if maxi >= 90:
+        return {"etat": "warn", "detail": "Chaud en plein effort (%s)" % m}
+    return {"etat": "ok", "detail": ("Correct" if maxi >= 80 else "Très bon") + " (%s)" % m}
+
+
+def lancer_test_froid(duree=60, pas=1.0):
+    t0 = lire_live()["cpu_temp"]
+    if t0 is None:
+        return {"ok": False, "message": "La température du processeur n'est pas lue sur ce PC : test impossible."}
+    with VERROU:
+        if TEST_FROID["en_cours"]:
+            return {"ok": False, "message": "Le test est déjà en cours."}
+        TEST_FROID.update(en_cours=True, reste=duree, temp=t0, depart=t0, max=t0, message="", resultat=None)
+    _STOP_FROID.clear()
+
+    def tache():
+        procs, arret, perdu = [], False, False
+        try:
+            for _ in range(os.cpu_count() or 1):
+                procs.append(subprocess.Popen([sys.executable, "-I", "-c", _TRAVAIL, str(duree + 5)],
+                                              preexec_fn=lambda: os.nice(10)))
+            fin = time.monotonic() + duree
+            while time.monotonic() < fin and not _STOP_FROID.wait(pas):
+                t = lire_live()["cpu_temp"]
+                if t is None:
+                    perdu = True
+                    break
+                TEST_FROID.update(temp=t, max=max(TEST_FROID["max"], t), reste=max(0, round(fin - time.monotonic())))
+                if t >= TEMP_STOP:
+                    arret = True
+                    break
+        except Exception:
+            log_erreur("test de refroidissement")
+            perdu = True
+        finally:
+            for p in procs:
+                p.kill()
+            for p in procs:
+                p.wait()
+            if perdu:
+                TEST_FROID["message"] = "Test arrêté : la température n'est plus lue."
+            elif _STOP_FROID.is_set() and not arret:
+                TEST_FROID["message"] = "Test arrêté."
+            else:
+                TEST_FROID["resultat"] = juger_froid(TEST_FROID["max"], arret)
+            TEST_FROID["en_cours"] = False
+
+    threading.Thread(target=tache, daemon=True).start()
+    return {"ok": True, "message": "Test lancé."}
+
+
+# --------------------------------------------------------------------------
+# Test de connexion
+# --------------------------------------------------------------------------
+TEST_NET = {"lignes": []}
+
+
+def lire_ping(sortie):
+    temps = [float(x) for x in re.findall(r"time[=<]([\d.]+)", sortie)]
+    m = re.search(r"([\d.]+)% packet loss", sortie)
+    gigue = sum(abs(b - a) for a, b in zip(temps, temps[1:])) / (len(temps) - 1) if len(temps) > 1 else 0
+    return {"perte": float(m.group(1)) if m else 100.0, "moy": sum(temps) / len(temps) if temps else None, "gigue": gigue}
+
+
+def ligne_ping(nom, m, limite):
+    if m["perte"] >= 100 or m["moy"] is None:
+        return {"label": nom, "etat": "warn", "detail": "Aucune réponse (coupure, ou réponse bloquée par le réseau)"}
+    etat = "bad" if m["perte"] >= 10 else "warn" if m["perte"] > 0 or m["moy"] > limite else "ok"
+    return {"label": nom, "etat": etat, "detail": "%d ms, variation %d ms, %d %% de perte" % (
+        round(m["moy"]), round(m["gigue"]), round(m["perte"]))}
+
+
+def tester_connexion():
+    if not have("ping"):
+        return {"lignes": [{"label": "Test de connexion", "etat": "info",
+                            "detail": "Outil absent. Installe-le : sudo apt install iputils-ping"}]}
+
+    def ping(adresse):
+        return lire_ping(run(["ping", "-n", "-c", "10", "-i", "0.2", "-W", "1", adresse], timeout=20))
+
+    try:
+        box = json.loads(run(["ip", "-j", "route", "show", "default"]) or "[]")[0].get("gateway")
+    except (ValueError, IndexError):
+        box = None
+    lignes, mb = [], None
+    if box:
+        mb = ping(box)
+        lignes.append(ligne_ping("PC vers la box", mb, 15))
+    else:
+        lignes.append({"label": "PC vers la box", "etat": "bad", "detail": "Aucune box trouvée"})
+    mi = ping("1.1.1.1")
+    lignes.append(ligne_ping("PC vers internet", mi, 60))
+    t = time.monotonic()
+    try:
+        socket.getaddrinfo("www.wikipedia.org", 443)
+        ms = round((time.monotonic() - t) * 1000)
+        lignes.append({"label": "Recherche d'un site (DNS)", "etat": "warn" if ms > 300 else "ok", "detail": "%d ms" % ms})
+    except OSError:
+        lignes.append({"label": "Recherche d'un site (DNS)", "etat": "bad", "detail": "Échec : le site n'a pas été trouvé"})
+    if mb and mb["perte"] < 100 and (mb["perte"] > 0 or (mb["moy"] or 0) > 15):
+        lignes.append({"label": "Conseil", "etat": "info",
+                       "detail": "Le souci est entre le PC et la box : essaie un câble ou rapproche-toi du Wi-Fi."})
+    elif mb and mb["perte"] == 0 and 0 < mi["perte"] < 100:
+        lignes.append({"label": "Conseil", "etat": "info",
+                       "detail": "La box répond bien : le souci vient plutôt de la ligne ou de l'opérateur. Redémarre la box."})
+    TEST_NET["lignes"] = lignes
+    return TEST_NET
+
+
+# --------------------------------------------------------------------------
+# Réglages d'apparence et résumé à copier
+# --------------------------------------------------------------------------
+CHOIX = {"theme": ("pc", "sombre", "clair"), "couleur": ("noir", "bleu", "violet")}
+F_REGLAGES = os.path.join(RAPPORTS, "reglages-linux.json")
+
+
+def lire_reglages():
+    try:
+        lu = json.loads(rd(F_REGLAGES) or "{}")
+    except ValueError:
+        lu = {}
+    lu = lu if isinstance(lu, dict) else {}
+    return {k: lu[k] if lu.get(k) in v else v[0] for k, v in CHOIX.items()}
+
+
+def changer_reglages(data):
+    r = lire_reglages()
+    r.update({k: data[k] for k, v in CHOIX.items() if data.get(k) in v})
+    try:
+        os.makedirs(RAPPORTS, exist_ok=True)
+        with open(F_REGLAGES, "w", encoding="utf-8") as f:
+            json.dump(r, f)
+        rendre_a_l_utilisateur(F_REGLAGES)
+    except OSError:
+        pass
+    return r
+
+
+def texte_resume():
+    """Texte court à coller dans un message, sans info privée."""
+    c = checklist()
+    L = ["Diagnostic PC du %s : %s (%s)" % (datetime.now().strftime("%d/%m/%Y"), c["verdict"]["titre"], c["verdict"]["detail"])]
+    kv = {s["id"]: dict(map(tuple, s["kv"])) for s in ETAT_SCAN["sections"]}
+    tab = {s["id"]: {t["titre"]: t["rows"] for t in s["tables"]} for s in ETAT_SCAN["sections"]}
+    m = kv.get("machine", {})
+    L += ["PC : %s %s" % (m.get("Fabricant", "-"), m.get("Modèle", "-")),
+          "Système : " + kv.get("systeme", {}).get("Système", "-"),
+          "Processeur : " + kv.get("cpu", {}).get("Modèle", "-"),
+          "RAM : " + kv.get("ram", {}).get("RAM totale", "-")]
+    L += ["Carte graphique : " + r[0] for r in tab.get("gpu", {}).get("Cartes graphiques", [])]
+    L += ["Disque : %s, %s, %s" % (r[1], r[2], r[3]) for r in tab.get("stockage", {}).get("Disques", [])]
+    L += ["- %s : %s" % (i["label"], i["detail"]) for i in c["items"] if i["etat"] in ("warn", "bad")]
+    return masquer_prive("\n".join(L), infos_privees())
 
 
 # --------------------------------------------------------------------------
@@ -854,12 +1135,24 @@ def exporter(hist, masquer=False):
         datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
     e = H.escape
     corps = "<h1>Diagnostic PC (Linux)</h1><p>Rapport du %s</p>" % e(datetime.now().strftime("%d/%m/%Y à %H:%M"))
+    c = checklist()
+    corps += "<h2>Bilan : %s</h2><p>%s</p>" % (e(c["verdict"]["titre"]), e(c["verdict"]["detail"]))
     corps += "<h2>Checklist</h2><table>"
     sym = {"ok": "✔", "warn": "!", "bad": "✖", "info": "i"}
-    for it in checklist()["items"]:
+    for it in c["items"]:
         corps += '<tr class="%s"><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-            it["etat"], sym[it["etat"]], e(it["label"]), e(it["detail"]))
+            it["etat"], sym[it["etat"]], e(it["label"]),
+            e(it["detail"]) + ("<br><b>Que faire :</b> " + e(it["conseil"]) if it["conseil"] else ""))
     corps += "</table>"
+    ev = ETAT_SCAN["evolution"]
+    if ev and ev["lignes"]:
+        corps += "<h2>Évolution depuis le %s</h2><table>" % e(ev["depuis"])
+        corps += "".join("<tr><th>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+            e(x["mesure"]), e(x["avant"]), e(x["maintenant"]), e(x["ecart"])) for x in ev["lignes"]) + "</table>"
+    if TEST_NET["lignes"]:
+        corps += "<h2>Test de connexion</h2><table>"
+        corps += "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(x["label"]), e(x["detail"])) for x in TEST_NET["lignes"])
+        corps += "</table>"
     if hist:
         corps += "<h2>Courbe (dernières mesures)</h2>" + svg_courbe(hist)
     L = lire_live()
@@ -904,12 +1197,7 @@ def exporter(hist, masquer=False):
         chemin = os.path.join(dossier, nom)
         with open(chemin, "w", encoding="utf-8") as f:
             f.write(page)
-    try:
-        os.chmod(chemin, 0o644)
-        if IS_ROOT and os.environ.get("SUDO_UID"):   # le rapport appartient à l'utilisateur, pas à root
-            os.chown(chemin, int(os.environ["SUDO_UID"]), int(os.environ.get("SUDO_GID", "-1")))
-    except Exception:
-        pass
+    rendre_a_l_utilisateur(chemin)
     EXPORTS[nom] = chemin
     return {"ok": True, "fichier": nom, "chemin": chemin}
 
@@ -964,6 +1252,12 @@ class Gestion(BaseHTTPRequestHandler):
                 return self.envoyer(200, lire_live())
             if p == "/api/checklist":
                 return self.envoyer(200, checklist())
+            if p == "/api/resume":
+                return self.envoyer(200, {"texte": texte_resume()})
+            if p == "/api/reglages":
+                return self.envoyer(200, lire_reglages())
+            if p == "/api/outils":
+                return self.envoyer(200, {"froid": TEST_FROID, "net": TEST_NET, "mesurable": lire_live()["cpu_temp"] is not None})
             if p == "/api/pilotes/etat":
                 return self.envoyer(200, JOB)
             if p == "/rapport":
@@ -997,6 +1291,15 @@ class Gestion(BaseHTTPRequestHandler):
                 hist = data.get("historique")
                 return self.envoyer(200, exporter(hist if isinstance(hist, list) else [],
                                                   masquer=data.get("masquer") is True))
+            if p == "/api/reglages":
+                return self.envoyer(200, changer_reglages(data if isinstance(data, dict) else {}))
+            if p == "/api/froid/lancer":
+                return self.envoyer(200, lancer_test_froid())
+            if p == "/api/froid/arreter":
+                _STOP_FROID.set()
+                return self.envoyer(200, {"ok": True})
+            if p == "/api/connexion":
+                return self.envoyer(200, tester_connexion())
             if p == "/api/pilotes/liste":
                 return self.envoyer(200, pilotes_liste())
             if p == "/api/pilotes/installer":
