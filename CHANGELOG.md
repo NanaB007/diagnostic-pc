@@ -1,8 +1,14 @@
 # Nouveautés
 
-## Linux 3.3 (26 décembre 2026)
+## Windows 10.3 et Linux 3.3 (26 décembre 2026)
 
-La version Linux rattrape la version Windows.
+**Windows**
+
+- Page Périphériques : les pilotes en erreur passent avant les boutons de réparation.
+- Traduction anglaise de la RAM corrigée.
+- Nouvel essai automatique qui imite un vrai PC à problèmes (pilotes manquants, RAM et écran bridés, Linux à côté).
+
+**Linux** : la version rattrape celle de Windows.
 
 - Checklist : les problèmes passent en premier, avec la solution et un bouton « Voir le détail ».
 - Réglages à améliorer : RAM plus lente que prévu (EXPO / XMP).

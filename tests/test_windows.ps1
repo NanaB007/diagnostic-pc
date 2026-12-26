@@ -229,6 +229,8 @@ $rs = Texte-Resume
 Verifier 'faux PC : resume complet' ($rs -match '8 pilote' -and $rs -match '4800' -and $rs -match '180')
 foreach ($p in $P_Accueil, $P_Check, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Peri) { $err = ''; try { Afficher-Page $p } catch { $err = $_.Exception.Message }; Verifier "faux PC : page $($p -replace '[^\p{L} &]', '') $err" (-not $err -and $Contenu.Children.Count) }
 if ($env:DIAG_CAPTURES) { $cc = [Threading.Thread]::CurrentThread.CurrentCulture; [Threading.Thread]::CurrentThread.CurrentCulture = 'fr-FR'; Changer-Reglage 'Couleur' 'noir'; $TxtPc.Text = "PC d'exemple"; $Menu.SelectedItem = $P_Peri; Afficher-Page $P_Peri; Statut 'Analyse terminée'; Capturer 'windows-pilotes'; [Threading.Thread]::CurrentThread.CurrentCulture = $cc }
+Afficher-Page $P_Peri; $tx = @(Textes $Contenu | ForEach-Object { $_.Text }); $iPb = [array]::IndexOf($tx, 'Pilotes à installer ou à réparer'); $iRep = [array]::IndexOf($tx, '🔧 Réparer les pilotes')
+Verifier "faux PC : pilotes en erreur avant les boutons ($iPb, $iRep)" ($iPb -ge 0 -and $iRep -gt $iPb -and @($tx -eq '🔧 Réparer les pilotes').Count -eq 1)
 $script:Langue = 'en'; Charger-Langue; $frF = '[éèêàçùœÉÀ«]|\b(le|la|les|des|du|une|est|pas|sur|pour|avec|dans|et|ou|ton|disque|installe|pilotes?)\b'; $resteF = @()
 foreach ($p in $P_Accueil, $P_Check, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Peri) { Afficher-Page $p; $resteF += @(Textes $Contenu | Where-Object { $_.Text -match $frF -and $_.Text -notmatch 'Français|PC d.exemple' } | ForEach-Object { $_.Text }) }
 Verifier "faux PC : anglais complet $(($resteF | Select-Object -Unique) -join ' || ')" (-not $resteF.Count)

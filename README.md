@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger-ZIP-white?style=for-the-badge&labelColor=09090b" alt="Télécharger le ZIP"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Nouveaut%C3%A9s-10.2-white?style=for-the-badge&labelColor=09090b" alt="Nouveautés de la version 10.2"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Nouveaut%C3%A9s-10.3-white?style=for-the-badge&labelColor=09090b" alt="Nouveautés de la version 10.2"></a>
   <a href="#english"><img src="https://img.shields.io/badge/English-guide-white?style=for-the-badge&labelColor=09090b" alt="English guide"></a>
 </p>
 

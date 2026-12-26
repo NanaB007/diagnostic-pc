@@ -4,7 +4,7 @@
     Lancer via LANCER-DIAGNOSTIC.bat (droits administrateur demandés automatiquement).
 #>
 
-$Version = '10.2'
+$Version = '10.3'
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference    = 'SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -1155,7 +1155,7 @@ function Installer-Composants {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Diagnostic PC 10.2" Width="1250" Height="800" MinWidth="950" MinHeight="600"
+        Title="Diagnostic PC 10.3" Width="1250" Height="800" MinWidth="950" MinHeight="600"
         Background="{DynamicResource fond}" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
   <Window.Resources>
     <Style TargetType="ListBoxItem">
@@ -2023,7 +2023,9 @@ function Afficher-Page($nom) {
     }
     if ($nom -eq $P_Live) { Page-Live }
     if ($nom -eq $P_Check) { Page-Checklist }
-    if ($nom -eq $P_Peri) { Actions-Pilotes }
+    # Les pilotes en erreur passent avant les boutons de réparation : on voit d'abord le problème
+    $aReparer = $nom -eq $P_Peri -and @($script:Pages[$nom] | Where-Object { $_.Titre -eq 'Pilotes à installer ou à réparer' }).Count
+    if ($nom -eq $P_Peri -and -not $aReparer) { Actions-Pilotes }
     if ($nom -eq $P_Outils) { Page-Outils }
 
     foreach ($b in $script:Pages[$nom]) {
@@ -2033,6 +2035,7 @@ function Afficher-Page($nom) {
             'table' { Rendu-Table $sp $b.Data }
             'txt'   { [void]$sp.Children.Add((Valeur-UI $b.Data)) }
         }
+        if ($aReparer -and $b.Titre -eq 'Pilotes à installer ou à réparer') { Actions-Pilotes }
     }
     Maj-Live
     if ($enRafraich) { $Zone.ScrollToVerticalOffset($offset) }
