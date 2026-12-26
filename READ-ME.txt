@@ -42,3 +42,5 @@ numbers on Windows. Read it once more before sending it.
 
 If something goes wrong: see Rapports\erreurs.log on Windows, or
 linux/Rapports/erreurs-linux.log on Linux.
+
+Author: NanaB007 (https://github.com/NanaB007)
