@@ -85,3 +85,5 @@ EN CAS DE PROBLEME
 
 L'appli ne fonctionne que sur ton PC (adresse 127.0.0.1) :
 personne d'autre ne peut s'y connecter.
+
+Auteur : NanaB007 (https://github.com/NanaB007)

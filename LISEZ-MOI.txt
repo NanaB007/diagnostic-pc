@@ -105,3 +105,5 @@ cartes graphiques. Sur la plupart des PC portables, ce n'est pas
 possible sans reglage specifique au modele.
 
 En cas de probleme : regarde Rapports\erreurs.log
+
+Auteur : NanaB007 (https://github.com/NanaB007)

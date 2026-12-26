@@ -115,7 +115,11 @@ Lancer les tests : `python3 -m unittest discover -s tests` sous Linux, `powershe
 **Linux:** run `bash linux/LANCER-DIAGNOSTIC.sh`.
 **Full guide:** [READ-ME.txt](READ-ME.txt).
 
-Bug reports, translations and pull requests are welcome.
+Created by [NanaB007](https://github.com/NanaB007), with code written with the help of Claude. Bug reports, translations and pull requests are welcome.
+
+## Auteur
+
+**[NanaB007](https://github.com/NanaB007)**, créateur du projet : idée, choix et tests sur de vrais PC. Code écrit avec l'aide de Claude. [Tous les crédits](AUTEURS.md)
 
 ## Licence
 
