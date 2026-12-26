@@ -8,7 +8,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: bash -n linux/LANCER-DIAGNOSTIC.sh
       - run: python3 -m unittest discover -s tests -v
       - name: Avec les droits administrateur
@@ -16,6 +16,13 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\test_windows.ps1
+      - uses: actions/checkout@v5
+      - run: mkdir captures & powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\test_windows.ps1
         shell: cmd
+        env:
+          DIAG_CAPTURES: ${{ github.workspace }}\captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-windows
+          path: captures
