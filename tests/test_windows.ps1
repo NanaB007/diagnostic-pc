@@ -12,7 +12,7 @@ $code = $code -replace '\[void\]\$win\.ShowDialog\(\)', '' -replace '(?m)^    St
 $copie = Join-Path $tmp 'Diagnostic-PC.ps1'
 [IO.File]::WriteAllText($copie, $code, (New-Object Text.UTF8Encoding($true)))
 . $copie
-$ErrorActionPreference = 'Continue'
+$ErrorActionPreference = 'SilentlyContinue'   # comme dans l'appli : une info absente n'arrete rien
 
 # ---- Un plantage = une ligne
 $d0 = Get-Date '2026-01-01 10:00'
@@ -53,7 +53,8 @@ $complet = [IO.File]::ReadAllText($script:DernierRapport)
 Verifier 'rapport complet' ($complet.Contains($env:COMPUTERNAME))
 Exporter-Html -Partage
 $partage = [IO.File]::ReadAllText($script:DernierRapport)
-Verifier 'rapport partage sans nom du PC' (-not $partage.Contains($env:COMPUTERNAME) -and $partage.Contains('[masqué]'))
+Verifier 'rapport partage sans nom du PC' ($partage.IndexOf($env:COMPUTERNAME, [StringComparison]::OrdinalIgnoreCase) -lt 0)
+Verifier 'rapport partage : infos masquees' ([Net.WebUtility]::HtmlDecode($partage).Contains('[masqué]'))
 $mac = @(Get-NetAdapter -Physical | ForEach-Object MacAddress) + @(Get-NetAdapter | ForEach-Object MacAddress) | Where-Object { $_ }
 Verifier 'rapport partage sans adresse MAC' (-not @($mac | Where-Object { $partage.Contains($_) }).Count)
 
