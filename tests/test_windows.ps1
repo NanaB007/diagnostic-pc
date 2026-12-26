@@ -58,6 +58,81 @@ Invoke-WebRequest 'https://github.com/namazso/PawnIO.Setup/releases/latest/downl
 $sig = Get-AuthenticodeSignature $exe
 Verifier "signature PawnIO ($($sig.Status))" ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'namazso')
 
+# ---- Capteurs : noms et ordre reels de LibreHardwareMonitor
+function Faux($type, $nom, $val, $genre = 'Temperature') { [pscustomobject]@{ Hw = $type; HwType = $type; S = [pscustomobject]@{ Name = $nom; Value = $val; SensorType = $genre; Identifier = "/$type/$nom"; Min = $val; Max = $val } } }
+$script:Capt = @((Faux 'Cpu' 'Core Average' 71), (Faux 'Cpu' 'CPU Package' 100), (Faux 'Cpu' 'Core #1 Distance to TjMax' 105))
+Verifier 'Intel : point le plus chaud, pas la moyenne' ((Temp-Cpu) -eq 100)
+$script:Capt = @((Faux 'Cpu' 'Core (Tctl)' 90), (Faux 'Cpu' 'Core (Tdie)' 63), (Faux 'Cpu' 'CCD1 (Tdie)' 61))
+Verifier 'AMD : Tdie plutot que Tctl decale' ((Temp-Cpu) -eq 63)
+$script:Capt = @((Faux 'Cpu' 'Core (Tctl/Tdie)' 81))
+Verifier 'AMD : Tctl/Tdie' ((Temp-Cpu) -eq 81)
+$script:Capt = @((Faux 'GpuAmd' 'GPU Core' 45), (Faux 'GpuNvidia' 'GPU Core' 97))
+Verifier 'deux cartes graphiques : la plus chaude' ((Temp-Gpu) -eq 97)
+$script:Capt = @((Faux 'GpuNvidia' 'GPU Core' 68), (Faux 'GpuNvidia' 'GPU Hot Spot' 84), (Faux 'GpuNvidia' 'GPU Memory Junction' 92))
+Verifier 'point chaud a part' ((Temp-Gpu) -eq 68 -and (Temp-GpuPoint) -eq 92)
+
+# ---- Securite des ventilateurs
+$ctl = New-Object psobject -Property @{ Vitesse = $null; Auto = 0 }
+$ctl | Add-Member ScriptMethod SetSoftware { param($v) $this.Vitesse = $v }
+$ctl | Add-Member ScriptMethod SetDefault { $this.Auto++ }
+$tagV = @{ Ctrl = $ctl; Lbl = (New-Object Windows.Controls.TextBlock); Id = 'f1' }
+function Manuel { $ctl.Auto = 0; $script:Capt = @((Faux 'Cpu' 'CPU Package' 50), (Faux 'GpuNvidia' 'GPU Core' 50)); Regler-Ventilo $tagV 5 }
+Manuel; Verif-Securite
+Verifier 'ventilateur : jamais moins de 30 %' ($ctl.Vitesse -eq 30 -and $ctl.Auto -eq 0 -and (Test-Path $FichierVentilos))
+$script:Capt = @((Faux 'Cpu' 'Core Average' 71), (Faux 'Cpu' 'CPU Package' 91)); Verif-Securite
+Verifier 'trop chaud : retour en automatique' ($ctl.Auto -eq 1 -and -not $script:ControlesManuels.Count -and -not (Test-Path $FichierVentilos))
+Manuel; Verif-Securite; $script:Capt = @((Faux 'Cpu' 'CPU Package' 50)); Verif-Securite; $un = $ctl.Auto; Verif-Securite
+Verifier 'temperature GPU perdue : retour en automatique' ($un -eq 0 -and $ctl.Auto -eq 1)
+Manuel; $script:Capt += Faux 'Cpu' 'CPU Total' 90 'Load'; foreach ($i in 1..45) { Verif-Securite }
+Verifier 'capteur bloque : retour en automatique' ($ctl.Auto -eq 1)
+$hwKo = New-Object psobject -Property @{ Name = 'CPU'; HardwareType = 'Cpu'; SubHardware = @(); Sensors = @((Faux 'Cpu' 'CPU Package' 50).S) }
+$hwKo | Add-Member ScriptMethod Update { throw 'capteur en panne' }
+$hwOk = New-Object psobject -Property @{ Name = 'GPU'; HardwareType = 'GpuNvidia'; SubHardware = @(); Sensors = @((Faux 'GpuNvidia' 'GPU Core' 97).S) }
+$hwOk | Add-Member ScriptMethod Update { }
+Manuel; $script:PC = [pscustomobject]@{ Hardware = @($hwKo, $hwOk) }; Lire-EtVerifier
+Verifier 'un capteur en panne ne coupe pas la securite des autres' ($ctl.Auto -eq 1)
+Manuel; $script:PC = [pscustomobject]@{ Hardware = @($hwKo) }; Lire-EtVerifier; Lire-EtVerifier
+Verifier 'capteur en panne : vieille valeur ignoree' ($ctl.Auto -eq 1)
+$script:PC = $null; $script:Capt = @()
+[IO.File]::WriteAllText($FichierVentilos, (Demarrage-PC)); $a1 = Verifier-ArretBrutal
+[IO.File]::WriteAllText($FichierVentilos, '2020-01-01 00:00'); $a2 = Verifier-ArretBrutal
+Verifier 'coupure pendant un reglage manuel detectee' ($a1 -and -not $a2 -and -not (Verifier-ArretBrutal))
+$err = ''; try { Surveiller-Veille } catch { $err = $_.Exception.Message }
+Verifier "surveillance de la mise en veille $err" (-not $err)
+
+# ---- Vrai module capteurs : telechargement, empreinte, chargement
+$err = ''; try { Installer-ModuleCapteurs } catch { $err = $_.Exception.Message }
+if ($LHM.Zip -like '@@*' -or $err) {
+    $z = Join-Path $tmp 'lhm.zip'; Invoke-WebRequest "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/$($LHM.Version)/LibreHardwareMonitor.zip" -OutFile $z -UseBasicParsing
+    Expand-Archive $z (Join-Path $tmp 'lhm'); $dl = Get-ChildItem (Join-Path $tmp 'lhm') -Recurse -Filter 'LibreHardwareMonitorLib.dll' | Select-Object -First 1
+    Write-Host "ECHEC  empreintes : zip $((Get-FileHash $z).Hash) dll $(Empreinte-Dll $dl.DirectoryName) dossier $($dl.DirectoryName) fichiers $((Get-ChildItem $dl.DirectoryName).Name -join ' ')"
+}
+Init-Capteurs
+Verifier "module capteurs verifie et charge ($(@($script:Capt).Count) capteurs) $err $($script:ErreurLHM)" ($script:PC -and @($script:Capt).Count -gt 0)
+if ($script:PC) {
+    $lib = Trouver-LibLHM; [IO.File]::WriteAllText((Join-Path $lib.DirectoryName 'intrus.dll'), 'x')
+    Verifier 'module modifie refuse' ($null -eq (Trouver-LibLHM))
+    Remove-Item (Join-Path $lib.DirectoryName 'intrus.dll')
+}
+
+# ---- Disque vise, antivirus, infos privees
+$dd = @([pscustomobject]@{ PNPDeviceID = 'SCSI\DISK&VEN_WD\4&1A&0&000100'; Model = 'WD Blue'; Size = 1TB; Index = 1 }, [pscustomobject]@{ PNPDeviceID = 'SCSI\DISK&VEN_WD\4&1A&0&000200'; Model = 'Autre'; Size = 1TB; Index = 2 })
+Verifier 'SMART : le bon disque est nomme' ((Nommer-Disque 'SCSI\Disk&Ven_WD\4&1a&0&000100_0' $dd @{ '1' = 'D: E:' }) -match '^le disque WD Blue \(.*, D: E:\)$')
+Verifier 'antivirus actif ou non' ((Antivirus-Actif 397568) -and -not (Antivirus-Actif 393472))
+$script:Masquer = $true
+$fuites = 'Erreur de 192.168.1.20 vers fe80::1c2:3d4 et 2001:db8:0:1:2:3:4:5, carte AA-BB-CC-DD-EE-FF ou aa:bb:cc:dd:ee:ff'
+$net = Valeur-Export 'Détail' $fuites
+Verifier "adresses masquees : $net" ($net -eq 'Erreur de [masqué] vers [masqué] et [masqué], carte [masqué] ou [masqué]')
+Verifier 'versions et heures gardees' ((Valeur-Export 'Version' '10.0.1.4') -eq '10.0.1.4' -and (Valeur-Export 'Date' '01/02/2026 10:20:30') -eq '01/02/2026 10:20:30')
+Verifier 'dossier d un autre utilisateur masque' ((Masquer-Noms 'C:\Users\Marie Dupont\app.exe /x') -eq 'C:\Users\[masqué]\app.exe /x')
+Verifier 'colonnes privees masquees' ((Valeur-Export 'Bluetooth' 'AirPods de Marie') -eq '[masqué]' -and (Valeur-Export 'Lecteur' 'E: PHOTOS MARIE') -eq 'E:' -and (Valeur-Export 'Commande' 'x') -eq '[masqué]')
+$script:Masquer = $false
+
+# ---- Lanceur hors du dossier (fichier ZIP pas extrait)
+$seul = Join-Path $tmp "zip d'essai"; New-Item -ItemType Directory $seul | Out-Null; Copy-Item (Join-Path $PSScriptRoot '..\LANCER-DIAGNOSTIC.bat') $seul
+$sortie = '' | & cmd.exe /c "`"$seul\LANCER-DIAGNOSTIC.bat`"" 2>&1 | Out-String
+Verifier 'lanceur : message si le ZIP n est pas extrait' ($sortie -match 'ZIP')
+
 # ---- Analyse reelle + toutes les pages
 Scan-Tout
 Verifier 'analyse : toutes les pages existent' ($script:Pages.Count -eq $NomsPages.Count)
@@ -67,6 +142,29 @@ foreach ($p in $NomsPages) {
     $vides = @(Textes $Contenu | Where-Object { $_.Text -and $null -eq $_.Foreground })
     Verifier "page $($p -replace '[^\p{L} &]', '') $err" (-not $err -and $Contenu.Children.Count -gt 0 -and -not $vides.Count)
 }
+
+if ($script:PC) { try { $script:PC.Close() } catch { }; $script:PC = $null; $script:Capt = @() }
+
+# ---- Bilan honnete
+$vraies = $script:Pages; $vAl = $script:Alertes
+$script:Alertes = New-Object System.Collections.ArrayList
+$script:Pages = @{ $P_Check = @() }
+Verifier 'sans analyse : pas de bon etat' ((Verdict).Titre -eq 'Analyse incomplète')
+$script:Pages = @{ $P_Check = @([pscustomobject]@{ Data = @((Ligne-Etat 'Antivirus' 'NV' 'x'), (Ligne-Etat 'Pare-feu' 'OK' 'x')) }) }
+Verifier 'controle non verifie : pas de bon etat' ((Verdict).Titre -eq 'Analyse incomplète')
+$script:Pages = @{ $P_Check = @([pscustomobject]@{ Data = @((Ligne-Etat 'Antivirus' 'OK' 'x'), (Ligne-Etat 'SMART' 'Info' 'x')) }) }
+Verifier 'tout verifie : bon etat' ((Verdict).Titre -eq 'Bon état')
+$script:Pages = $vraies; $script:Alertes = $vAl
+$mauvais = @($script:Pages[$P_Check][0].Data | Where-Object { $_.'Résultat' -match '^[⚠✖]' })
+Verifier "la checklist et le bilan sont d accord ($($mauvais.Count) / $($vAl.Count) / $((Verdict).Titre))" (-not $mauvais.Count -or $vAl.Count)
+
+# ---- Etape bloquee : on peut passer
+$vraies = $script:Pages; $vAl = $script:Alertes
+[void](Demarrer-Fond '$Partage.Pages = @{ $P_Cpu = @(1) }; Start-Sleep 60' { })
+Start-Sleep 2; Passer-Analyse; $timer.Stop()
+Verifier 'etape bloquee : resultats partiels, bilan incomplet' (-not $script:Fond -and $script:Pages[$P_Cpu].Count -eq 1 -and (Verdict).Titre -eq 'Analyse incomplète' -and $BtnRescan.IsEnabled)
+$script:Pages = $vraies; $script:Alertes = $vAl
+if ($script:PC) { try { $script:PC.Close() } catch { }; $script:PC = $null; $script:Capt = @() }
 
 # ---- Conseils, verdict, evolution
 $sans = @([regex]::Matches($code, "Alerte '(?:rouge|orange)' \(?(?:'((?:[^']|'')+)'|""([^""]+))") | ForEach-Object { ($_.Groups[1].Value + $_.Groups[2].Value) -replace '\$\([^)]*\)+|\{0[^}]*\}', 'X' } | Where-Object { -not (Conseil $_) })
@@ -98,6 +196,9 @@ Demarrer-Stress 30; $script:fausse = $null; Suivre-Stress
 Verifier 'arret si temperature perdue' (-not $script:Stress)
 $script:fausse = 52.0
 
+Demarrer-Stress 60; foreach ($n in 1..12) { Suivre-Stress }; $script:Stress.Fin = [DateTime]::UtcNow; Suivre-Stress
+Verifier 'temperature qui ne bouge pas : test non valable' (@($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*refroidissement' })[0].Data[2].'Résultat' -like '⚠ Test non valable*')
+
 # ---- Connexion
 $ok = Demarrer-Fond 'Mesurer-Connexion' { param($rows) Bloc-Outils 'Résultat du test de connexion' $rows }
 Verifier 'un seul travail a la fois' ($ok -and -not (Demarrer-Fond '1' { }))
@@ -114,7 +215,7 @@ Verifier 'verdict disque' ((Juger-Disque @{ Lecture = 40; Ecriture = 30; Petits 
 
 # ---- Carte graphique (fausses mesures)
 $script:tg = 60.0; $script:chg = 99.0
-function Temp-GpuMax { $script:tg }
+function Temp-Gpu { $script:tg }
 function Charge-Gpu { $script:chg }
 function Verdict-Gpu { @($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*graphique' })[0].Data[-1].'Résultat' }
 Demarrer-TestGpu 2; $script:TestGpu.Fin = [DateTime]::UtcNow.AddSeconds(2)
@@ -184,6 +285,10 @@ Verifier "rapport anglais $($resteH -join ' || ')" (-not $resteH.Count)
 $script:Langue = 'fr'; Charger-Langue
 
 # ---- Export
+$vraiDoss = $DossRap; $DossRap = 'Q:\absent'
+Exporter-Html
+Verifier "cle illisible : rapport enregistre ailleurs ($($script:DernierRapport))" ((Test-Path $script:DernierRapport) -and $script:DernierRapport -notlike 'Q:*')
+Remove-Item $script:DernierRapport; $DossRap = $vraiDoss
 Exporter-Html
 $complet = [IO.File]::ReadAllText($script:DernierRapport)
 Verifier 'rapport complet' ($complet.Contains($env:COMPUTERNAME))

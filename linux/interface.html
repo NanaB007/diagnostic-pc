@@ -53,7 +53,7 @@ pre{background:var(--survol);border:1px solid var(--bord);border-radius:8px;padd
 @keyframes t{to{transform:rotate(360deg)}}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--txt);color:var(--bg);padding:12px 16px;border-radius:10px;font-weight:600;display:none;max-width:420px}
 .toast a{color:inherit}
-.verdict{font-size:28px;font-weight:700}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--bad)}
+.verdict{font-size:28px;font-weight:700}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--bad)}.verdict.info{color:var(--muted)}
 .quoi{margin-top:4px;font-size:15px}
 .choix{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
 .btn:focus-visible,nav button:focus-visible{outline:2px solid var(--info);outline-offset:2px}
@@ -77,7 +77,7 @@ pre{background:var(--survol);border:1px solid var(--bord);border-radius:8px;padd
     <button id="btnQuit">⏻ Quitter l'appli</button>
   </nav>
   <main>
-    <div class="alerte" id="alerte"></div>
+    <div class="alerte" id="alerte" role="alert"></div>
     <div class="haut">
       <h2 id="titre">En direct</h2>
       <button class="btn sec" id="btnRescan">↻ Relancer l'analyse</button>
@@ -87,7 +87,7 @@ pre{background:var(--survol);border:1px solid var(--bord);border-radius:8px;padd
     <div id="page"></div>
   </main>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 const K = new URLSearchParams(location.search).get('k') || '';
 const api = (p, body) => fetch(p + (p.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(K),
@@ -111,7 +111,8 @@ function T(s) {
       for (const [re, modele] of motifs) { const g = s.match(re); if (g) { r = modele.replace(/\{(\d)\}/g, (_, i) => T(g[+i] || '')); break; } }
     }
   }
-  r = r.replace(/(\d) (To|Go|Mo|Ko)\b/g, (_, a, u) => a + ' ' + {To: 'TB', Go: 'GB', Mo: 'MB', Ko: 'KB'}[u]).replace(/(\d) tr\/min/g, '$1 rpm').replace(/^tr\/min$/, 'rpm');
+  r = r.replace(/(\d) (To|Go|Mo|Ko)\b/g, (_, a, u) => a + ' ' + {To: 'TB', Go: 'GB', Mo: 'MB', Ko: 'KB'}[u]).replace(/(\d) tr\/min/g, '$1 rpm').replace(/^tr\/min$/, 'rpm')
+    .replace(/(\d),(?=\d+(?:$| ?(?:TB|GB|MB|KB|GHz|MHz|ms|°C|%|Wh?\b|mAh|V\b)))/g, '$1.');
   if (memo.size > 4000) memo.clear();
   memo.set(s, r);
   return r;
@@ -151,6 +152,7 @@ function aller(p) {
 }
 function majNav() {
   const z = $('navScan');
+  $('btnExport').disabled = $('btnCopier').disabled = !scan || !scan.pret;   // pas de rapport à moitié rempli
   if (!scan || !scan.pret) { z.innerHTML = '<div class="sous">Analyse en cours…</div>'; return; }
   z.innerHTML = scan.sections.map(s => `<button data-p="${esc(s.id)}">${esc(s.titre)}</button>`).join('');
   z.querySelectorAll('button').forEach(b => { b.onclick = () => aller(b.dataset.p); b.classList.toggle('actif', b.dataset.p === page); });
@@ -267,7 +269,7 @@ function pageChecklist(P) {
     <b style="color:var(--bad)">✕ ${nb('bad')} problème(s)</b></div><div class="carte">` +
     checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div>${i.conseil ? `<div class="quoi">👉 <b>Que faire :</b> ${esc(i.conseil)}</div>` : ''}</div></div>`).join('') + '</div>' +
     (!ev ? '' : `<div class="carte"><h3>📈 Évolution${ev.depuis ? ' depuis le ' + esc(ev.depuis) : ''}</h3>` + (ev.lignes.length
-      ? '<table><tr><th>Mesure</th><th>Avant</th><th>Maintenant</th><th>Évolution</th></tr>' + ev.lignes.map(l => `<tr><td>${esc(l.mesure)}</td><td>${esc(l.avant)}</td><td>${esc(l.maintenant)}</td><td style="color:var(--${l.etat})">${esc(l.ecart)}</td></tr>`).join('') + '</table>'
+      ? '<table><tr><th>Mesure</th><th>Avant</th><th>Maintenant</th><th>Évolution</th></tr>' + ev.lignes.map(l => `<tr><td>${esc(l.mesure)}</td><td>${esc(l.avant)}</td><td>${esc(l.maintenant)}</td><td style="color:var(--${l.etat}, inherit)">${esc(l.ecart)}</td></tr>`).join('') + '</table>'
       : `<p class="note">${ev.depuis ? 'Rien à comparer pour le moment.' : 'Première analyse de ce PC. Relance l\'appli un autre jour : tu verras ici ce qui a changé.'}</p>`) + '</div>');
 }
 
@@ -283,7 +285,15 @@ function appliquerTheme() {
 prefClair.addEventListener('change', appliquerTheme);
 const etatHtml = l => `<div class="check"><div class="ic ${l.etat}">${{ok: '✓', warn: '!', bad: '✕', info: 'i'}[l.etat]}</div><div><div>${esc(l.label)}</div><div class="d">${esc(l.detail)}</div></div></div>`;
 
+// La page est refaite chaque seconde pendant un test : on rend le focus au même bouton (clavier, lecteur d'écran)
 function pageOutils(P) {
+  const a = P.contains(document.activeElement) ? document.activeElement : null;
+  const cle = a && (a.id ? '#' + a.id : a.dataset.cle ? `[data-cle="${a.dataset.cle}"][data-v="${a.dataset.v}"]` : null);
+  dessinerOutils(P);
+  const b = cle && P.querySelector(cle);
+  if (b) b.focus({preventScroll: true});
+}
+function dessinerOutils(P) {
   if (!outils) { P.innerHTML = '<div class="charge"><div class="rond"></div>Chargement…</div>'; suivreOutils(); return; }
   const f = outils.froid, gp = outils.gpu, occupe = f.en_cours || gp.en_cours;
   const groupe = (cle, titre, opts) => `<div class="note">${titre}</div><div class="choix">` + opts.map(([v, t]) =>
@@ -299,7 +309,7 @@ function pageOutils(P) {
       ${gp.en_cours ? `<p class="verdict">${n(gp.temp, '°C')} <small style="font-size:16px;color:var(--muted)">encore ${gp.reste} s, maximum ${n(gp.max)} °C</small></p><button class="btn sec" id="bStopGpu">■ Arrêter le test</button>`
         : outils.gpu_mesurable ? `<p><button class="btn" id="bGpu" ${occupe ? 'disabled' : ''}>▶ Lancer le test</button></p>` : '<p class="aide">👉 La température de la carte graphique n\'est pas lue sur ce PC : le test est bloqué.</p>'}
       ${gp.resultat ? etatHtml({label: 'Résultat', ...gp.resultat}) : ''}${gp.message ? `<p class="note">${esc(gp.message)}</p>` : ''}</div>`}
-    <div class="carte"><h3>💾 Test des disques (30 secondes)</h3>
+    <div class="carte"><h3>💾 Test du disque système (30 secondes)</h3>
       <p class="note">Mesure la vitesse du disque système avec un fichier temporaire de 512 Mo, effacé à la fin. Ferme d'abord les téléchargements et les jeux.</p>
       <p><button class="btn" id="bDisque" ${disqueEnCours ? 'disabled' : ''}>${disqueEnCours ? 'Test en cours…' : '▶ Tester le disque'}</button></p>${outils.disque.lignes.map(etatHtml).join('')}</div>
     <div class="carte"><h3>🌐 Test de connexion (10 secondes)</h3>
@@ -353,7 +363,7 @@ function pagePilotes(P) {
         <button class="btn" id="bInstaller" ${scan && !scan.root ? 'disabled title="Relance avec le mot de passe administrateur"' : ''} ${j && j.en_cours ? 'disabled' : ''}>Installer les pilotes recommandés</button>
       </div>
       ${pil.sortie ? `<pre>${esc(pil.sortie)}</pre>` : ''}
-      ${j && (j.en_cours || j.fini) ? `<h3 style="margin-top:14px">${j.en_cours ? 'Installation en cours… (ne ferme pas l\'appli)' : j.code === 0 ? '✓ Terminé. Redémarre le PC.' : '✕ Terminé avec une erreur (code ' + j.code + ')'}</h3><pre>${esc(j.sortie || '…')}</pre>` : ''}
+      ${j && (j.en_cours || j.fini) ? `<h3 style="margin-top:14px">${j.en_cours ? 'Installation en cours… (ne ferme ni l\'appli ni le terminal)' : j.code === 0 ? '✓ Terminé. Redémarre le PC.' : '✕ Terminé avec une erreur (code ' + j.code + ')'}</h3><pre>${esc(j.sortie || '…')}</pre>` : ''}
     </div>
     <div class="aide">Autre moyen : ouvre <b>Logiciels et mises à jour</b> → onglet <b>Pilotes additionnels</b>.</div>`;
   $('bChercher').onclick = async () => { pil.sortie = 'Recherche en cours…'; pagePilotes(P); try { pil.sortie = (await api('/api/pilotes/liste', {})).sortie; } catch (e) { pil.sortie = 'La recherche a échoué. Réessaie.'; } if (page === 'pilotes') pagePilotes(P); };
@@ -379,7 +389,7 @@ async function boucleScan() {
 // Un seul bandeau : chaleur en priorité, sinon rappel des droits administrateur
 function majAlerte() {
   const a = $('alerte'); if (!a) return;
-  const chaud = live && ((live.cpu_temp ?? 0) >= 90 || (live.gpu_temp ?? 0) >= 88);
+  const chaud = live && ((live.cpu_temp ?? 0) >= 90 || (live.gpu_temp ?? 0) >= 88 || (live.gpu_point ?? 0) >= 110);
   if (chaud) {
     a.style.cssText = 'display:block';
     a.textContent = '⚠ Le PC est très chaud ! Ferme les programmes lourds et vérifie que les aérations ne sont pas bouchées.';
@@ -411,11 +421,16 @@ $('btnExport').onclick = async () => {
   $('btnExport').disabled = true;
   try {
     const r = await api('/api/export', {historique: hist, masquer, langue});
+    if (!r.ok) return toast(esc(r.message));
     toast(`✓ Rapport enregistré : ${esc(r.chemin)}<br><a target="_blank" href="/rapport?f=${encodeURIComponent(r.fichier)}&k=${encodeURIComponent(K)}">Ouvrir le rapport</a>`, 12000);
-  } catch (e) { toast('✕ Le rapport n\'a pas pu être créé.'); } finally { $('btnExport').disabled = false; }
+  } catch (e) { toast('✕ Le rapport n\'a pas pu être créé.'); } finally { $('btnExport').disabled = !scan || !scan.pret; }
 };
 $('btnCopier').onclick = async () => {
-  try { await navigator.clipboard.writeText((await api('/api/resume?langue=' + langue)).texte); toast('✓ Résumé copié : colle-le où tu veux avec Ctrl + V. Il ne contient pas le nom du PC.'); }
+  try {
+    const {texte} = await api('/api/resume?langue=' + langue);
+    if (!texte) return toast('Attends la fin de l\'analyse.');
+    await navigator.clipboard.writeText(texte); toast('✓ Résumé copié : colle-le où tu veux avec Ctrl + V. Il ne contient pas le nom du PC.');
+  }
   catch (e) { toast('✕ La copie a échoué, réessaie.'); }
 };
 $('btnRescan').onclick = async () => { await api('/api/rescan', {}); scan = null; majNav(); rendre(); setTimeout(boucleScan, 500); };

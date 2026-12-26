@@ -13,6 +13,7 @@ import mmap
 import os
 import re
 import secrets
+import signal
 import shutil
 import socket
 import subprocess
@@ -26,7 +27,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "3.0"
+VERSION = "3.1"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
 RACINE = os.path.dirname(BASE)
@@ -71,13 +72,26 @@ def to_int(s, default=None):
         return default
 
 
+MASQUE = "[masqué]"
+_MAC = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![\w:])")
+_IP6 = re.compile(r"(?<![\w:])(?:(?:[0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{0,4}"
+                  r"|(?:(?:[0-9A-Fa-f]{1,4}:){1,7}|:):(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?)(?![\w:])")
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+_IP4 = re.compile(r"(?<![\d.])(?:%s\.){3}%s(?![\d.])" % (_OCTET, _OCTET))
+
+
 def masquer_prive(texte, secrets_connus):
-    """Remplace dans un texte les infos qui identifient le PC (nom, adresses, Wi-Fi)."""
+    """Remplace dans un texte ce qui identifie le PC ou la personne : noms, adresses, dossiers, disques branchés."""
+    texte = re.sub(r"(?<=/home/)[^/\s]+", MASQUE, texte)
+    texte = re.sub(r"^(/(?:run/)?media/).+$", r"\1" + MASQUE, texte)      # /media/<utilisateur>/<nom du disque>
+    texte = re.sub(r"^(?://|[\w.-]+:/).+$", MASQUE, texte)               # dossier partagé sur le réseau
+    texte = re.sub(r"\b(enx|wlx)[0-9a-f]{12}\b", r"\1" + MASQUE, texte)  # nom de carte qui contient l'adresse MAC
     for mot in secrets_connus:
         if mot and len(mot) >= 3:
-            texte = re.sub(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(mot), "[masqué]", texte)
-    texte = re.sub(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b", "[masqué]", texte)
-    return re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[masqué]", texte)
+            texte = re.sub(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % re.escape(mot), MASQUE, texte)
+    for motif in (_MAC, _IP6, _IP4):
+        texte = motif.sub(MASQUE, texte)
+    return texte
 
 
 def taille(octets):
@@ -97,6 +111,7 @@ def log_erreur(ou):
         with open(os.path.join(RAPPORTS, "erreurs-linux.log"), "a", encoding="utf-8") as f:
             f.write("[%s] %s\n%s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), ou,
                                        traceback.format_exc()))
+        rendre_a_l_utilisateur(os.path.join(RAPPORTS, "erreurs-linux.log"))
     except Exception:
         pass
 
@@ -144,7 +159,8 @@ class Traducteur:
                     break
         for fr, en in UNITES:
             res = re.sub(r"(?<=\d) %s\b" % fr, " " + en, res)
-        return re.sub(r"(?<=\d) tr/min", " rpm", res)
+        res = re.sub(r"(?<=\d) tr/min", " rpm", res)
+        return re.sub(r"(?<=\d),(?=\d+(?:$| ?(?:TB|GB|MB|KB|GHz|MHz|ms|°C|%|Wh?\b|mAh|V\b)))", ".", res)
 
 
 def rendre_a_l_utilisateur(chemin):
@@ -350,6 +366,7 @@ def s_stockage():
     s = section("stockage", "Stockage (disques)")
     RAW["smart"] = []
     RAW["smart_alertes"] = []
+    RAW["smart_non_lus"] = []
     RAW["usure"] = {}
     try:
         data = json.loads(run(["lsblk", "-J", "-b", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE,RM"]) or "{}")
@@ -385,10 +402,13 @@ def s_stockage():
                 alertes = alertes_smart(sm)
                 if alertes:
                     RAW["smart_alertes"].append((nom, alertes))
-                    if etat == "OK":
+                    if etat in ("OK", "-"):
                         etat = "À surveiller : " + ", ".join(alertes)
             except Exception:
                 log_erreur("smartctl " + nom)
+        # Une clé USB n'a en général pas de SMART : on ne le signale que pour les disques internes
+        if etat == "-" and "amovible" not in genre:
+            RAW["smart_non_lus"].append(nom)
         rows.append([nom, (d.get("model") or "-").strip(), taille(d.get("size")), genre, etat, temp, heures, usure])
     s["tables"].append({"titre": "Disques", "cols": ["Nom", "Modèle", "Taille", "Type", "Santé SMART",
                                                      "Température", "Heures d'utilisation", "Usure"], "rows": rows})
@@ -398,6 +418,7 @@ def s_stockage():
         s["notes"].append("Pour la santé des disques, installe smartmontools : sudo apt install smartmontools")
     parts = []
     RAW["racine_libre"] = None
+    RAW["pleines"] = []
     for line in run(["df", "-B1", "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs", "-x", "overlay",
                      "--output=source,fstype,size,used,avail,target"]).splitlines()[1:]:
         p = line.split()
@@ -410,6 +431,10 @@ def s_stockage():
         pct = round(100 * used / (used + av)) if used + av else 100
         if p[5] == "/":
             RAW["racine_libre"] = 100 - pct
+        # Les autres dossiers (/home…), sauf le démarrage, les disques branchés et les images en lecture seule
+        elif pct >= 90 and p[1] not in ("iso9660", "udf", "squashfs") and not p[5].startswith(
+                ("/boot", "/media", "/run", "/snap", "/efi", "/cdrom")):
+            RAW["pleines"].append((" ".join(p[5:]), pct))
         parts.append([" ".join(p[5:]), p[0], p[1], taille(tot), taille(av), "%d %%" % pct])
     s["tables"].append({"titre": "Partitions", "cols": ["Dossier", "Partition", "Format", "Taille", "Libre",
                                                         "Rempli"], "rows": parts})
@@ -554,6 +579,7 @@ def s_securite():
     if os.path.exists("/sys/class/tpm/tpm0"):
         tpm = "Présente (version %s)" % (rd("/sys/class/tpm/tpm0/tpm_version_major") or "?")
     fw = "-"
+    RAW["ufw"] = have("ufw")
     if IS_ROOT and have("ufw"):
         o = run(["ufw", "status"])
         fw = "Activé" if "Status: active" in o else ("Désactivé" if o else "-")
@@ -563,6 +589,9 @@ def s_securite():
         o = run(["apt", "list", "--upgradable"], timeout=40)
         maj = sum(1 for line in o.splitlines() if "upgradable from" in line)
     RAW["maj"] = maj
+    dates = [os.path.getmtime(f) for f in ("/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists")
+             if os.path.exists(f)]
+    RAW["maj_age"] = int((time.time() - max(dates)) / 86400) if dates else None
     failed = [line.split()[0] for line in run(["systemctl", "--failed", "--no-legend", "--plain"]).splitlines()
               if line.strip()]
     RAW["services_echec"] = failed if have("systemctl") else None
@@ -638,16 +667,16 @@ def lancer_scan():
 def comparer(avant, apres):
     lignes = []
 
-    def ecart(nom, a, b, unite, mieux_haut):
+    def ecart(nom, a, b, unite, mieux_haut, seuil=1):
         if nombre(a) is None or nombre(b) is None:
             return
         diff = round(b - a)
         bon = diff == 0 or (diff > 0) == mieux_haut
         lignes.append({"mesure": nom, "avant": "%d%s" % (round(a), unite), "maintenant": "%d%s" % (round(b), unite),
-                       "ecart": "Stable" if diff == 0 else "%+d%s" % (diff, unite), "etat": "ok" if bon else "warn"})
+                       "ecart": "Stable" if diff == 0 else "%+d%s" % (diff, unite), "etat": "ok" if bon else "txt" if abs(diff) < seuil else "warn"})
 
     ecart("Santé de la batterie", avant.get("batterie"), apres.get("batterie"), " %", True)
-    ecart("Espace libre (système)", avant.get("libre"), apres.get("libre"), " %", True)
+    ecart("Espace libre (système)", avant.get("libre"), apres.get("libre"), " %", True, 3)
     for disque, val in (apres.get("usure") or {}).items():
         ecart("Usure du disque " + disque, (avant.get("usure") or {}).get(disque), val, " %", False)
     ecart("Appareils sans pilote", avant.get("sans_pilote"), apres.get("sans_pilote"), "", False)
@@ -689,7 +718,7 @@ def suivre_evolution(jour=None):
 # Capteurs en direct
 # --------------------------------------------------------------------------
 _PREV_STAT = None
-_NV_CACHE = {"t": 0, "temp": None}
+_NV_CACHE = {"t": 0, "temp": []}
 
 
 def cpu_usage():
@@ -748,6 +777,38 @@ def choisir_temp(temps, noms):
     return None
 
 
+def temp_cpu(temps):
+    """(température la plus chaude, vrai si elle vient bien du processeur).
+    « Tctl » est décalé de 10 à 27 °C sur certains Ryzen : quand « Tdie » existe, c'est lui le vrai."""
+    if any(t["label"] == "Tdie" for t in temps):
+        temps = [t for t in temps if t["label"] != "Tctl"]
+    t = choisir_temp(temps, ["coretemp", "k10temp", "zenpower", "cpu_thermal", "x86_pkg_temp"])
+    if t is not None:
+        return t, True
+    return choisir_temp(temps, ["thinkpad", "acpitz"]), False   # température générale du PC
+
+
+def nvidia():
+    """Températures des cartes NVIDIA. Une carte endormie (PC portable) n'est pas réveillée pour rien."""
+    if not have("nvidia-smi"):
+        return []
+    etats = [rd(f) for f in glob.glob("/sys/bus/pci/drivers/nvidia/*/power/runtime_status")]
+    if etats and all(e == "suspended" for e in etats):
+        return []
+    if time.time() - _NV_CACHE["t"] > 1:
+        o = run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"], timeout=4)
+        _NV_CACHE.update({"t": time.time(), "temp": [x for x in map(to_int, o.splitlines()) if x is not None]})
+    return _NV_CACHE["temp"]
+
+
+def temp_gpu(temps):
+    """(puce la plus chaude, point chaud ou mémoire le plus chaud), sur toutes les cartes graphiques."""
+    g = [t for t in temps if t["capteur"] in ("amdgpu", "radeon", "nouveau")]
+    points = [t["c"] for t in g if t["label"] in ("junction", "mem")]
+    puces = [t["c"] for t in g if t["label"] not in ("junction", "mem")] + nvidia()
+    return (max(puces) if puces else max(points) if points else None), (max(points) if points else None)
+
+
 _LIVE = {"t": 0.0, "data": None}
 _VERROU_LIVE = threading.Lock()
 
@@ -763,14 +824,8 @@ def lire_live():
 
 def mesurer():
     temps, fans = lire_hwmon()
-    cpu_t = choisir_temp(temps, ["coretemp", "k10temp", "zenpower", "cpu_thermal", "x86_pkg_temp",
-                                 "acpitz", "thinkpad"])
-    gpu_t = choisir_temp(temps, ["amdgpu", "radeon", "nouveau"])
-    if gpu_t is None and have("nvidia-smi"):
-        if time.time() - _NV_CACHE["t"] > 3:
-            o = run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"], timeout=4)
-            _NV_CACHE.update({"t": time.time(), "temp": to_int(o.splitlines()[0]) if o.strip() else None})
-        gpu_t = _NV_CACHE["temp"]
+    cpu_t, cpu_sur = temp_cpu(temps)
+    gpu_t, gpu_p = temp_gpu(temps)
     mi = {}
     for line in rd("/proc/meminfo").splitlines():
         p = line.split()
@@ -788,7 +843,7 @@ def mesurer():
                "watts": round(pw / 1e6, 1) if pw else None}
     return {
         "t": time.time(),
-        "cpu_temp": cpu_t, "gpu_temp": gpu_t,
+        "cpu_temp": cpu_t, "cpu_sur": cpu_sur, "gpu_temp": gpu_t, "gpu_point": gpu_p,
         "cpu_usage": cpu_usage(),
         "freq_mhz": round(sum(freqs) / len(freqs) / 1000) if freqs else None,
         "ram_pct": round(100.0 * (tot - av) / tot, 1) if tot else None,
@@ -810,6 +865,7 @@ CONSEILS = {
     "Mémoire utilisée": "Ferme les programmes inutiles. Si ça revient souvent, ajoute de la RAM.",
     "Santé des disques (SMART)": "Copie tes fichiers importants sur un autre disque et prévois de remplacer celui-ci.",
     "Espace libre sur le disque système": "Vide la corbeille, puis tape dans un terminal : sudo apt autoremove",
+    "Espace libre des autres dossiers": "Supprime ou déplace les gros fichiers qui ne servent plus, puis vide la corbeille.",
     "Santé de la batterie": "L'autonomie a baissé. La batterie peut être remplacée ; si elle gonfle, n'utilise plus le PC.",
     "Pilotes": "Va dans la page « Réparer les pilotes ».",
     "Erreurs du noyau depuis le démarrage": "Le détail est dans la page « Périphériques et pilotes ». Un redémarrage en règle souvent une partie.",
@@ -818,19 +874,25 @@ CONSEILS = {
     "Pare-feu": "Pour l'activer, tape dans un terminal : sudo ufw enable",
     "Test de la carte graphique": "Ventile mieux le boîtier et enlève la poussière de la carte graphique. "
                                   "Vérifie que ses ventilateurs tournent.",
-    "Test du disque": "Ferme les logiciels qui utilisent le disque et recommence. S'il reste lent, sauvegarde tes "
+    "Test du disque système": "Ferme les logiciels qui utilisent le disque et recommence. S'il reste lent, sauvegarde tes "
                       "fichiers et envisage un SSD.",
     "Test de refroidissement": "Enlève la poussière. Si rien ne change, la pâte thermique est peut-être à refaire.",
 }
 
 
 def verdict(items):
+    if not ETAT_SCAN["pret"]:
+        return {"etat": "info", "titre": "Analyse en cours", "detail": "Le bilan arrive dans quelques secondes."}
     graves = sum(1 for i in items if i["etat"] == "bad")
     autres = sum(1 for i in items if i["etat"] == "warn")
+    nv = sum(1 for i in items if i.get("nv"))
     if graves:
         return {"etat": "bad", "titre": "Problème à régler", "detail": "%d important(s), %d à surveiller" % (graves, autres)}
     if autres:
         return {"etat": "warn", "titre": "À surveiller", "detail": "%d point(s) à surveiller, rien de grave" % autres}
+    if nv:
+        return {"etat": "info", "titre": "Analyse incomplète",
+                "detail": "Aucun problème trouvé, mais %d contrôle(s) non vérifié(s) (voir la checklist)" % nv}
     return {"etat": "ok", "titre": "Bon état", "detail": "Aucun problème détecté"}
 
 
@@ -846,7 +908,8 @@ def controles():
     items = []
 
     def add(label, etat, detail):
-        items.append({"label": label, "etat": etat, "detail": detail})
+        # « nv » : contrôle important qui n'a pas pu être fait. Le bilan ne dit alors jamais « Bon état »
+        items.append({"label": label, "etat": "info" if etat == "nv" else etat, "nv": etat == "nv", "detail": detail})
 
     t = L["cpu_temp"]
     if t is None:
@@ -871,54 +934,68 @@ def controles():
     if not ETAT_SCAN["pret"]:
         add("Analyse complète", "info", "En cours...")
         return items
-    sm = RAW.get("smart", [])
-    if sm:
+    sm, non_lus = RAW.get("smart", []), RAW.get("smart_non_lus", [])
+    if sm or RAW.get("smart_alertes"):
         mauvais = [n for n, ok in sm if not ok]
         faibles = RAW.get("smart_alertes", [])
         if mauvais:
             add("Santé des disques (SMART)", "bad", "Problème sur %s : sauvegarde tes fichiers !" % ", ".join(mauvais))
         elif faibles:
             add("Santé des disques (SMART)", "warn", " ; ".join("%s : %s" % (n, ", ".join(a)) for n, a in faibles))
+        elif non_lus:
+            add("Santé des disques (SMART)", "nv", "Non lue sur %s, les autres sont OK" % ", ".join(non_lus))
         else:
             add("Santé des disques (SMART)", "ok", "Tous les disques sont OK")
-    else:
-        add("Santé des disques (SMART)", "info", "Non lue (droits admin ou smartmontools manquants)")
+    elif not IS_ROOT or not have("smartctl") or non_lus:
+        add("Santé des disques (SMART)", "nv", "Non lue (droits admin ou smartmontools manquants)")
     rl = RAW.get("racine_libre")
     if rl is not None:
         add("Espace libre sur le disque système", "ok" if rl >= 15 else ("warn" if rl >= 5 else "bad"),
             "%d %% libre" % rl)
+    if RAW.get("pleines"):
+        add("Espace libre des autres dossiers", "bad" if any(p >= 98 for _, p in RAW["pleines"]) else "warn",
+            " ; ".join("%s est plein à %d %%" % x for x in RAW["pleines"]))
     for b in RAW.get("batteries", []):
         if b["sante"] is not None:
             add("Santé de la batterie", "ok" if b["sante"] >= 70 else ("warn" if b["sante"] >= 40 else "bad"),
                 "%d %% de la capacité d'origine" % b["sante"])
     sp = RAW.get("sans_pilote")
     if sp is None:
-        add("Pilotes", "info", "Impossible à vérifier (outil lspci absent)")
+        add("Pilotes", "nv", "Impossible à vérifier (outil lspci absent)")
     else:
         add("Pilotes", "warn" if sp else "ok",
             ("%d appareil(s) sans pilote" % len(sp)) if sp else "Tous les appareils ont un pilote")
     en = RAW.get("erreurs_noyau")
     if en is None:
-        add("Erreurs du noyau depuis le démarrage", "info", "Non lues (droits administrateur nécessaires)")
+        add("Erreurs du noyau depuis le démarrage", "nv", "Non lues (droits administrateur nécessaires)")
     else:
         add("Erreurs du noyau depuis le démarrage", "ok" if en < 5 else ("warn" if en < 50 else "bad"),
             "%d%s" % (en, " (courant, sans gravité)" if 0 < en < 5 else ""))
     se = RAW.get("services_echec")
     if se is not None:
         add("Services du système", "warn" if se else "ok", ("En échec : " + ", ".join(se)) if se else "Tous OK")
-    mj = RAW.get("maj")
+    mj, age = RAW.get("maj"), RAW.get("maj_age")
     if mj is not None:
-        add("Mises à jour", "ok" if mj == 0 else "warn", "À jour" if mj == 0 else "%d en attente" % mj)
+        if mj >= 50:
+            add("Mises à jour", "warn", "%d en attente" % mj)
+        elif mj:
+            add("Mises à jour", "info", "%d en attente" % mj)
+        elif age is None or age > 14:   # une vieille liste dit toujours « à jour »
+            add("Mises à jour", "info", "Non vérifié : la liste des mises à jour est ancienne. Ouvre « Mise à jour des logiciels ».")
+        else:
+            add("Mises à jour", "ok", "À jour")
     pf = RAW.get("parefeu")
     if pf in ("Activé", "Désactivé"):
         add("Pare-feu", "ok" if pf == "Activé" else "warn", pf)
+    elif RAW.get("ufw"):
+        add("Pare-feu", "nv", "Non lu (droits administrateur nécessaires)")
     fr = TEST_FROID["resultat"]
     if fr:
         add("Test de refroidissement", fr["etat"], fr["detail"])
     if TEST_GPU["resultat"]:
         add("Test de la carte graphique", TEST_GPU["resultat"]["etat"], TEST_GPU["resultat"]["detail"])
     if TEST_DISQUE["resultat"] and TEST_DISQUE["resultat"]["etat"] != "info":
-        add("Test du disque", TEST_DISQUE["resultat"]["etat"], TEST_DISQUE["resultat"]["detail"])
+        add("Test du disque système", TEST_DISQUE["resultat"]["etat"], TEST_DISQUE["resultat"]["detail"])
     if not IS_ROOT:
         add("Droits administrateur", "info", "Lancé sans mot de passe : certaines vérifications manquent")
     return items
@@ -946,7 +1023,7 @@ def juger_froid(maxi, arret):
 
 def lancer_test_froid(duree=60, pas=1.0):
     t0 = lire_live()["cpu_temp"]
-    if t0 is None:
+    if t0 is None or not lire_live().get("cpu_sur", True):
         return {"ok": False, "message": "La température du processeur n'est pas lue sur ce PC : test impossible."}
     with VERROU:
         if TEST_FROID["en_cours"] or TEST_GPU["en_cours"]:
@@ -955,7 +1032,7 @@ def lancer_test_froid(duree=60, pas=1.0):
     _STOP_FROID.clear()
 
     def tache():
-        procs, arret, perdu = [], False, False
+        procs, arret, perdu, mesures, bouge = [], False, False, 0, False
         try:
             for _ in range(os.cpu_count() or 1):
                 procs.append(subprocess.Popen([sys.executable, "-I", "-c", _TRAVAIL, str(duree + 5)],
@@ -966,6 +1043,7 @@ def lancer_test_froid(duree=60, pas=1.0):
                 if t is None:
                     perdu = True
                     break
+                mesures, bouge = mesures + 1, bouge or t != t0
                 TEST_FROID.update(temp=t, max=max(TEST_FROID["max"], t), reste=max(0, round(fin - time.monotonic())))
                 if t >= TEMP_STOP:
                     arret = True
@@ -982,6 +1060,9 @@ def lancer_test_froid(duree=60, pas=1.0):
                 TEST_FROID["message"] = "Test arrêté : la température n'est plus lue."
             elif _STOP_FROID.is_set() and not arret:
                 TEST_FROID["message"] = "Test arrêté."
+            elif mesures >= 10 and not bouge:
+                TEST_FROID["resultat"] = {"etat": "info", "detail": "Test non valable : la température lue ne bouge pas, "
+                                                                    "le capteur est peut-être bloqué."}
             else:
                 TEST_FROID["resultat"] = juger_froid(TEST_FROID["max"], arret)
             TEST_FROID["en_cours"] = False
@@ -996,7 +1077,8 @@ def lancer_test_froid(duree=60, pas=1.0):
 TEST_GPU = {"en_cours": False, "reste": 0, "temp": None, "max": None, "message": "", "resultat": None}
 _GPU = {"vu": 0.0, "stop": False, "fini": True}
 F_GPU = os.path.join(RACINE, "outils", "gpu.html")
-TEMP_STOP_GPU = 88
+TEMP_STOP_GPU = 88     # puce de la carte
+TEMP_STOP_POINT = 110  # point chaud et mémoire : normalement 10 à 25 °C plus chauds que la puce
 
 
 def charge_gpu():
@@ -1048,7 +1130,8 @@ def lancer_test_gpu(duree=60, pas=1.0, attente=20):
                 if la - _GPU["vu"] > 5:
                     message = "La page du test a été fermée ou cachée. Garde-la visible et recommence."
                     break
-                t, ch = lire_live()["gpu_temp"], charge_gpu()
+                L, ch = lire_live(), charge_gpu()
+                t, point = L["gpu_temp"], L.get("gpu_point")
                 if t is None:
                     message = "Test arrêté : la température n'est plus lue."
                     break
@@ -1056,7 +1139,8 @@ def lancer_test_gpu(duree=60, pas=1.0, attente=20):
                     mesure = True
                     effort += pas if ch >= 50 else 0
                 TEST_GPU.update(temp=t, max=max(TEST_GPU["max"], t), reste=max(0, round(fin - la)))
-                if t >= TEMP_STOP_GPU:
+                if t >= TEMP_STOP_GPU or (point or 0) >= TEMP_STOP_POINT:
+                    TEST_GPU["max"] = max(TEST_GPU["max"], point if (point or 0) >= TEMP_STOP_POINT else t)
                     arret = True
                     break
                 if la >= fin:
@@ -1266,7 +1350,8 @@ def texte_resume(langue="fr"):
     L += ["Carte graphique : " + r[0] for r in tab.get("gpu", {}).get("Cartes graphiques", [])]
     L += ["Disque : %s, %s, %s" % (r[1], r[2], r[3]) for r in tab.get("stockage", {}).get("Disques", [])]
     L += ["- %s : %s" % (i["label"], i["detail"]) for i in c["items"] if i["etat"] in ("warn", "bad")]
-    return masquer_prive("\n".join(T(x) for x in L), infos_privees())
+    prives = infos_privees()
+    return "\n".join(masquer_prive(T(x), prives) for x in L)
 
 
 # --------------------------------------------------------------------------
@@ -1295,12 +1380,22 @@ def pilotes_installer():
         JOB.update({"en_cours": True, "fini": False, "sortie": "", "code": None})
 
     def tache():
+        # Session à part et sortie dans un fichier : fermer le terminal, ou même l'appli, n'interrompt jamais
+        # l'installation (une installation coupée peut laisser le système à moitié configuré).
         try:
-            p = subprocess.Popen(["ubuntu-drivers", "install"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 text=True, env=dict(ENV_C, DEBIAN_FRONTEND="noninteractive"), errors="replace")
-            for line in p.stdout:
-                JOB["sortie"] = (JOB["sortie"] + line)[-20000:]
-            JOB["code"] = p.wait()
+            with tempfile.TemporaryFile() as sortie:
+                p = subprocess.Popen(["ubuntu-drivers", "install"], stdin=subprocess.DEVNULL, stdout=sortie,
+                                     stderr=subprocess.STDOUT, start_new_session=True,
+                                     env=dict(ENV_C, DEBIAN_FRONTEND="noninteractive"))
+                while True:
+                    fini = p.poll() is not None
+                    taille_f = os.fstat(sortie.fileno()).st_size
+                    debut = max(0, taille_f - 20000)
+                    JOB["sortie"] = os.pread(sortie.fileno(), 20000, debut).decode("utf-8", "replace")
+                    if fini:
+                        break
+                    time.sleep(0.5)
+            JOB["code"] = p.returncode
         except Exception as e:
             JOB["sortie"] += "\nErreur : %s" % e
             JOB["code"] = -1
@@ -1367,8 +1462,10 @@ def exporter(hist, masquer=False, langue="fr"):
         "partage" if masquer else (re.sub(r"[^A-Za-z0-9_-]", "", socket.gethostname()) or "PC"),
         datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
 
-    def e(x):
-        return H.escape(T(x))
+    prives = infos_privees() if masquer else []
+
+    def e(x):   # masqué valeur par valeur, avant la mise en page : un PC nommé « table » ne casse plus le rapport
+        return H.escape(masquer_prive(T(x), prives) if masquer else T(x))
 
     corps = "<h1>%s</h1><p>%s</p>" % (e("Diagnostic PC (Linux)"), e(datetime.now().strftime("Rapport du %d/%m/%Y à %H:%M")))
     c = checklist()
@@ -1385,7 +1482,7 @@ def exporter(hist, masquer=False, langue="fr"):
         corps += "<h2>%s</h2><table>" % e("Évolution depuis le " + ev["depuis"])
         corps += "".join("<tr><th>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             e(x["mesure"]), e(x["avant"]), e(x["maintenant"]), e(x["ecart"])) for x in ev["lignes"]) + "</table>"
-    for titre, test in (("Test de connexion", TEST_NET), ("Test du disque", TEST_DISQUE)):
+    for titre, test in (("Test de connexion", TEST_NET), ("Test du disque système", TEST_DISQUE)):
         if test["lignes"]:
             corps += "<h2>%s</h2><table>" % e(titre)
             corps += "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(x["label"]), e(x["detail"])) for x in test["lignes"])
@@ -1412,8 +1509,6 @@ def exporter(hist, masquer=False, langue="fr"):
             corps += "</table>"
         for n in s["notes"]:
             corps += '<p class="note">%s</p>' % e(n)
-    if masquer:
-        corps = masquer_prive(corps, [e(m) for m in infos_privees()])
     page = ("<!DOCTYPE html><html lang='@@LANGUE@@'><head><meta charset='utf-8'><title>Diagnostic Linux</title><style>"
             "body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:30px auto;padding:0 16px;color:#111}"
             "h1{margin-bottom:0}h2{margin-top:32px;border-bottom:2px solid #111;padding-bottom:4px}"
@@ -1493,6 +1588,8 @@ class Gestion(BaseHTTPRequestHandler):
                 return self.envoyer(200, lire_live())
             if p == "/api/checklist":
                 return self.envoyer(200, checklist())
+            if p == "/api/resume" and not ETAT_SCAN["pret"]:
+                return self.envoyer(200, {"texte": None})
             if p == "/api/resume":
                 return self.envoyer(200, {"texte": texte_resume(langue_de(q))})
             if p == "/api/reglages":
@@ -1506,7 +1603,7 @@ class Gestion(BaseHTTPRequestHandler):
             if p == "/api/outils":
                 L = lire_live()
                 return self.envoyer(200, {"froid": TEST_FROID, "net": TEST_NET, "gpu": TEST_GPU, "disque": TEST_DISQUE,
-                                          "mesurable": L["cpu_temp"] is not None, "page_gpu": os.path.isfile(F_GPU),
+                                          "mesurable": L["cpu_temp"] is not None and L["cpu_sur"], "page_gpu": os.path.isfile(F_GPU),
                                           "gpu_mesurable": L["gpu_temp"] is not None})
             if p == "/api/pilotes/etat":
                 return self.envoyer(200, JOB)
@@ -1536,6 +1633,8 @@ class Gestion(BaseHTTPRequestHandler):
             if p == "/api/rescan":
                 demander_scan()
                 return self.envoyer(200, {"ok": True})
+            if p == "/api/export" and not ETAT_SCAN["pret"]:
+                return self.envoyer(200, {"ok": False, "message": "Attends la fin de l'analyse."})
             if p == "/api/export":
                 data = data if isinstance(data, dict) else {}
                 hist = data.get("historique")
@@ -1575,11 +1674,26 @@ class Gestion(BaseHTTPRequestHandler):
         return self.envoyer(404, {"erreur": "introuvable"})
 
 
+ARRET = threading.Event()
+
+
+def signal_recu(*_):
+    """Terminal fermé ou Ctrl + C : on s'arrête, mais jamais au milieu d'une installation de pilote."""
+    ARRET.set()
+
+
+def surveiller_arret(srv):
+    ARRET.wait()
+    while JOB["en_cours"]:
+        time.sleep(0.5)
+    srv.shutdown()
+
+
 def surveiller_lanceur(pid, srv):
     """Arrête l'appli quand la fenêtre du terminal est fermée (sinon elle resterait ouverte en administrateur)."""
-    while os.path.exists("/proc/%d" % pid) or JOB["en_cours"]:
+    while os.path.exists("/proc/%d" % pid):
         time.sleep(1)
-    srv.shutdown()
+    ARRET.set()
 
 
 def main():
@@ -1590,6 +1704,9 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Gestion)
     PORT = srv.server_address[1]
     url = "http://127.0.0.1:%d/?k=%s" % (PORT, TOKEN)
+    for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal_recu)
+    threading.Thread(target=surveiller_arret, args=(srv,), daemon=True).start()
     threading.Thread(target=lancer_scan, daemon=True).start()
     cpu_usage()
     if url_file:
@@ -1605,12 +1722,18 @@ def main():
         pid = to_int(sys.argv[sys.argv.index("--lanceur") + 1])
         if pid:
             threading.Thread(target=surveiller_lanceur, args=(pid, srv), daemon=True).start()
-    print("Diagnostic PC (Linux) en marche : " + url, flush=True)
+    try:
+        print("Diagnostic PC (Linux) en marche : " + url, flush=True)
+    except OSError:
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
-    print("Diagnostic arrêté.", flush=True)
+    try:
+        print("Diagnostic arrêté.", flush=True)
+    except OSError:
+        pass   # le terminal est déjà fermé
 
 
 if __name__ == "__main__":
