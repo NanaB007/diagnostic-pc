@@ -2,7 +2,7 @@
 
 <p align="center">
   <a href="https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger-ZIP-white?style=for-the-badge&labelColor=09090b" alt="Télécharger le ZIP"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Nouveaut%C3%A9s-10.1-white?style=for-the-badge&labelColor=09090b" alt="Nouveautés de la version 10.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Nouveaut%C3%A9s-10.2-white?style=for-the-badge&labelColor=09090b" alt="Nouveautés de la version 10.2"></a>
   <a href="#english"><img src="https://img.shields.io/badge/English-guide-white?style=for-the-badge&labelColor=09090b" alt="English guide"></a>
 </p>
 
@@ -11,9 +11,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-black" alt="Licence MIT"></a>
 </p>
 
-Ton PC chauffe, rame ou plante ? Lance l'appli : elle te dit **ce qui ne va pas** et **quoi faire**, en français ou en anglais.
+Ton PC chauffe, rame ou plante ? Lance l'appli : elle te dit **ce qui ne va pas**, **ce que ça veut dire** et **quoi faire**, avec des mots simples. En français ou en anglais.
 
-![La vue d'ensemble expliquée : 1. les chiffres en direct, 2. le bilan en une phrase, 3. quoi faire, 4. avant et maintenant, 5. demander de l'aide](images/guide.png)
+![La vue d'ensemble expliquée : 1. les chiffres en direct, 2. le bilan en une phrase, 3. c'est quoi et que faire, 4. le bouton utile, 5. ce qui peut aller mieux](images/guide.png)
 
 ## En images
 
@@ -67,6 +67,7 @@ Beaucoup de PC portables ne transmettent pas la vitesse de leur ventilateur. L'a
 
 - **Tes infos ne quittent pas ton PC** : l'analyse, l'historique et les rapports restent sur ton PC ou ta clé.
 - **Test de connexion** : seulement si tu cliques, l'appli envoie quelques pings à ta box et à 1.1.1.1, et cherche l'adresse de wikipedia.org.
+- **Recherche de pilotes** : seulement si tu cliques, l'appli ouvre une recherche Google avec le modèle du PC ou de la carte mère.
 - **Pourquoi les droits administrateur ?** Pour lire la santé des disques, les capteurs et l'état du système.
 - **Windows** : pour les capteurs, l'appli propose de télécharger [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) et le pilote [PawnIO](https://pawnio.eu/), toujours avec ton accord.
 - **Le module de capteurs est vérifié** : une seule version est acceptée, et un fichier modifié est refusé.

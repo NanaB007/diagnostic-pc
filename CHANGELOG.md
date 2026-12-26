@@ -1,5 +1,17 @@
 # Nouveautés
 
+## Windows 10.2 et Linux 3.2 (26 décembre 2026)
+
+Version faite après le premier test sur un vrai PC.
+
+- **Chaque problème est expliqué** : c'est quoi, que faire, et sous Windows un bouton qui ouvre le bon réglage ou le détail.
+- **Checklist** : une phrase simple explique à quoi sert chaque contrôle.
+- **Pilotes** (Windows) : l'appli dit quelle pièce est touchée (chipset, Wi-Fi, Bluetooth…), sa marque et la solution, au lieu d'un « Code 28 ».
+- **Réglages à améliorer** (Windows) : RAM plus lente que prévu (EXPO / XMP) et écran sous sa fréquence maximale.
+- **Double démarrage** (Windows) : la place prise par Linux est reconnue, avec un avertissement avant de toucher à Secure Boot.
+- **Résultats des tests gardés 7 jours** (Windows), même si on relance l'analyse ou l'appli.
+- Corrigé : les limites de la RAM (55 °C, 85 °C) s'affichaient comme des températures, et une clé USB montrait une usure de 0 %.
+
 ## Windows 10.1 et Linux 3.1 (26 décembre 2026)
 
 Version de sécurité et de fiabilité, après une relecture critique complète du code.
