@@ -94,6 +94,7 @@ class Fonctions(unittest.TestCase):
             code = f.read().split("def controles():")[1].split("# Test de refroidissement")[0]
         labels = set(d.re.findall(r'add\("([^"]+)"', code)) - {"Analyse complète", "Droits administrateur"}
         self.assertEqual(labels - set(d.CONSEILS), set())
+        self.assertEqual(labels - set(d.EXPLICATIONS), set())
 
     def setUp(self):
         self._pret = d.ETAT_SCAN["pret"]

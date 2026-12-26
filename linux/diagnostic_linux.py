@@ -27,7 +27,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "3.1"
+VERSION = "3.2"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
 RACINE = os.path.dirname(BASE)
@@ -858,6 +858,24 @@ def mesurer():
 
 
 # Une solution simple pour chaque point à surveiller
+EXPLICATIONS = {
+    "Température du processeur": "La chaleur du processeur. Normal sous 80 °C.",
+    "Température de la carte graphique": "La chaleur de la carte graphique. Normal sous 80 °C.",
+    "Vitesse des ventilateurs": "Ils évacuent la chaleur. À l'arrêt quand le PC est froid, c'est normal.",
+    "Mémoire utilisée": "La place pour les programmes ouverts. Presque pleine, le PC rame.",
+    "Santé des disques (SMART)": "Le disque prévient lui-même s'il va lâcher.",
+    "Espace libre sur le disque système": "Linux a besoin de place pour bien marcher.",
+    "Espace libre des autres dossiers": "Un dossier plein empêche d'enregistrer des fichiers.",
+    "Santé de la batterie": "Ce qu'il reste de sa capacité du début.",
+    "Pilotes": "Les petits programmes qui font marcher chaque pièce du PC.",
+    "Erreurs du noyau depuis le démarrage": "Des messages d'erreur du cœur de Linux. Quelques-uns, c'est courant.",
+    "Services du système": "Les programmes de fond lancés au démarrage.",
+    "Mises à jour": "Elles corrigent des failles et des bugs.",
+    "Pare-feu": "Bloque les connexions non voulues.",
+    "Test de la carte graphique": "La chaleur de la carte graphique en plein effort.",
+    "Test du disque système": "La vitesse du disque où Linux est installé.",
+    "Test de refroidissement": "La chaleur du processeur en plein effort.",
+}
 CONSEILS = {
     "Température du processeur": "Enlève la poussière et dégage les aérations. Ferme les programmes lourds.",
     "Température de la carte graphique": "Dégage les aérations et vérifie que ses ventilateurs tournent.",
@@ -899,6 +917,7 @@ def verdict(items):
 def checklist():
     items = controles()
     for i in items:
+        i["quoi"] = EXPLICATIONS.get(i["label"], "")
         i["conseil"] = CONSEILS.get(i["label"], "") if i["etat"] in ("warn", "bad") else ""
     return {"items": items, "verdict": verdict(items)}
 
@@ -1475,7 +1494,7 @@ def exporter(hist, masquer=False, langue="fr"):
     for it in c["items"]:
         corps += '<tr class="%s"><td>%s</td><td>%s</td><td>%s</td></tr>' % (
             it["etat"], sym[it["etat"]], e(it["label"]),
-            e(it["detail"]) + ("<br><b>%s</b> %s" % (e("Que faire :"), e(it["conseil"])) if it["conseil"] else ""))
+            e(it["detail"]) + ("<br><b>%s</b> %s<br><b>%s</b> %s" % (e("C'est quoi ?"), e(it["quoi"]), e("Que faire :"), e(it["conseil"])) if it["conseil"] else ""))
     corps += "</table>"
     ev = ETAT_SCAN["evolution"]
     if ev and ev["lignes"]:

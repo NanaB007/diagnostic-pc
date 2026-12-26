@@ -132,6 +132,24 @@ Verifier 'dossier d un autre utilisateur masque' ((Masquer-Noms 'C:\Users\Marie 
 Verifier 'colonnes privees masquees' ((Valeur-Export 'Bluetooth' 'AirPods de Marie') -eq '[masqué]' -and (Valeur-Export 'Lecteur' 'E: PHOTOS MARIE') -eq 'E:' -and (Valeur-Export 'Commande' 'x') -eq '[masqué]')
 $script:Masquer = $false
 
+# ---- Explications simples : le vrai PC du test du 26/12/2026 (B650, Ryzen, Linux a cote)
+function Pnp($id, $classe, $nom, $code) { [pscustomobject]@{ PNPDeviceID = $id; HardwareID = @($id); CompatibleID = @(); PNPClass = $classe; Name = $nom; ConfigManagerErrorCode = $code } }
+$w = Decrire-Peripherique (Pnp 'PCI\VEN_14C3&DEV_0616&CC_028000' '' 'Contrôleur de réseau' 28); $ch = Decrire-Peripherique (Pnp 'PCI\VEN_1022&DEV_1649&CC_108000' '' 'Contrôleur de codage/décodage PCI' 28); $bl = Decrire-Peripherique (Pnp 'USB\VID_0A12&PID_0001' 'Bluetooth' 'Generic Bluetooth Adapter' 31)
+Verifier 'pilotes : la bonne piece et la bonne marque' ($w.Piece -eq 'Carte Wi-Fi' -and $w.Marque -eq 'MediaTek' -and $ch.Famille -eq 'chipset' -and $ch.Marque -eq 'AMD' -and $bl.Famille -eq 'Bluetooth' -and (Decrire-Peripherique (Pnp 'ACPI\AMDI0030\0' '' '' 28)).Famille -eq 'chipset')
+Verifier 'code en mots simples' ((Texte-Code 28) -eq 'pilote manquant' -and (Texte-Code 999) -eq 'problème de pilote')
+Verifier 'RAM : vitesse annoncee' ((Vitesse-Annoncee 'DDR5' '6400 Series') -eq 6400 -and (Vitesse-Annoncee 'DDR5' 'F5-6000J3038F16G') -eq 6000 -and (Vitesse-Annoncee 'DDR4' 'KF432C16BB/8') -eq 3200 -and (Vitesse-Annoncee 'DDR4' 'CMK16GX4M2B3200C16') -eq 3200 -and $null -eq (Vitesse-Annoncee 'DDR4' 'M471A1K43DB1-CWE'))
+$go = 1GB
+$parts = @([pscustomobject]@{ GptType = '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'; DriveLetter = 'C'; Size = 450 * $go; DiskNumber = 0 }, [pscustomobject]@{ GptType = '{0fc63daf-8483-4772-8e79-3d69d8477de4}'; DriveLetter = [char]0; Size = 480 * $go; DiskNumber = 0 }, [pscustomobject]@{ GptType = '{de94bba4-06d1-4d40-a16a-bfd50179d6ac}'; DriveLetter = [char]0; Size = 1 * $go; DiskNumber = 0 })
+$aut = @(Autres-Systemes $parts @([pscustomobject]@{ Number = 0; LargestFreeExtent = 1MB }))
+Verifier 'double demarrage reconnu' ($aut.Count -eq 1 -and $aut[0].Genre -eq 'linux')
+$fr2 = @(Lire-Frequences)
+Verifier "frequence des ecrans ($($fr2.Count) : $($fr2[0].L)x$($fr2[0].H) $($fr2[0].Hz)/$($fr2[0].HzMax) Hz)" ($fr2.Count -gt 0 -and $fr2[0].L -gt 0 -and $fr2[0].HzMax -ge $fr2[0].Hz)
+$sansFiche = @($Conseils | Where-Object { -not $_.Quoi -or -not $_.Texte -or -not (Get-Variable $_.Page -ValueOnly) })
+Verifier 'chaque conseil explique le probleme et mene a une page' (-not $sansFiche.Count)
+$faux2 = [pscustomobject]@{ Hardware = @([pscustomobject]@{ Name = 'RAM'; HardwareType = 'Memory'; SubHardware = @(); Sensors = @((Faux 'Memory' 'DIMM #1' 46).S, (Faux 'Memory' 'Thermal Sensor Critical High Limit' 85).S, (Faux 'Memory' 'Temperature Sensor Resolution' 0).S) }) }
+$script:PC = $faux2; [void](Lire-Capteurs); $script:PC = $null
+Verifier 'les limites ne sont plus des temperatures' (@($script:Capt).Count -eq 1); $script:Capt = @()
+
 # ---- Lanceur hors du dossier (fichier ZIP pas extrait)
 $seul = Join-Path $tmp "zip d'essai"; New-Item -ItemType Directory $seul | Out-Null; Copy-Item (Join-Path $PSScriptRoot '..\LANCER-DIAGNOSTIC.bat') $seul
 $sortie = '' | & cmd.exe /c "`"$seul\LANCER-DIAGNOSTIC.bat`"" 2>&1 | Out-String
@@ -202,6 +220,11 @@ $script:fausse = 52.0
 
 Demarrer-Stress 60; foreach ($n in 1..12) { Suivre-Stress }; $script:Stress.Fin = [DateTime]::UtcNow; Suivre-Stress
 Verifier 'temperature qui ne bouge pas : test non valable' (@($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*refroidissement' })[0].Data[2].'Résultat' -like '⚠ Test non valable*')
+
+Bloc-Outils 'Résultat du test de refroidissement' @(Ligne-Etat 'Verdict' 'OK' 'Très bon'); $script:Alertes.Clear(); Alerte 'orange' 'Disque lent : 40 Mo/s en lecture.'; Garder-Tests
+$gp = $script:Pages[$P_Outils]; $script:Pages[$P_Outils] = New-Object System.Collections.ArrayList; $script:Alertes.Clear(); Reprendre-Tests
+Verifier 'les resultats des tests survivent a une nouvelle analyse' (@($script:Pages[$P_Outils]).Count -ge 1 -and @($script:Pages[$P_Outils])[-1].Data[0].'Résultat' -eq '✔ Très bon' -and $script:Alertes.Count -eq 1)
+$script:Pages[$P_Outils] = $gp; $script:Alertes.Clear()
 
 # ---- Connexion
 $ok = Demarrer-Fond 'Mesurer-Connexion' { param($rows) Bloc-Outils 'Résultat du test de connexion' $rows }
@@ -287,15 +310,16 @@ if ($env:DIAG_CAPTURES) {
         [void]$script:Hist.Add(@{ Load = $ch; Cpu = 46 + 0.32 * $ch + 3 * [math]::Sin($i / 29); Gpu = 48 + 6 * [math]::Sin($i / 41); Fan = 900 + 9 * $ch })
     }
     $TxtPc.Text = "PC d'exemple"
-    $script:Alertes.Clear(); Alerte 'orange' 'Le lecteur C: est plein à 91 %.'
+    $script:Alertes.Clear(); Alerte 'orange' '8 pilote(s) manquant(s) ou en erreur : chipset, Wi-Fi, Bluetooth.'
     $script:Pages[$P_Accueil].Clear()
-    TabB $P_Accueil '📈 Évolution depuis le 12/11/2026' (Comparer-Mesures ('{"Batterie":91,"Libre":17,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":2,"Alertes":2}' | ConvertFrom-Json) ('{"Batterie":90,"Libre":9,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":0,"Alertes":1}' | ConvertFrom-Json))
+    TabB $P_Accueil '💡 Réglages à améliorer (rien de cassé)' @([pscustomobject]@{ 'Réglage' = 'RAM à 4800 MT/s au lieu de 6400'; 'C''est quoi ?' = 'D''après sa référence, ta RAM peut aller plus vite. Certains jeux y gagnent un peu de fluidité.'; 'Que faire ?' = 'Dans le BIOS, active EXPO (AMD) ou XMP (Intel). Si le PC devient instable, remets comme avant.' })
+    TabB $P_Accueil '📈 Évolution depuis le 12/11/2026' (Comparer-Mesures ('{"Batterie":91,"Libre":17,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":2,"Alertes":2}' | ConvertFrom-Json) ('{"Batterie":90,"Libre":16,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":0,"Alertes":1}' | ConvertFrom-Json))
     $script:Pages[$P_Check].Clear()
-    TabB $P_Check 'Contrôles automatiques' @(
+    TabB $P_Check 'Contrôles automatiques' (Avec-Explication @(
         (Ligne-Etat 'Windows activé' 'OK' 'Oui'), (Ligne-Etat 'Antivirus' 'OK' 'Windows Defender'), (Ligne-Etat 'Pare-feu' 'OK' '3/3 profils actifs'),
         (Ligne-Etat 'Santé des disques' 'OK' 'Bonne sur tous les disques'), (Ligne-Etat 'Prédiction de panne (SMART)' 'OK' 'Aucune panne annoncée'),
-        (Ligne-Etat 'Mémoire RAM' 'OK' '41 % utilisée'), (Ligne-Etat 'Espace libre (Windows)' 'Warn' '9 % libre sur C:'), (Ligne-Etat 'Pilotes' 'OK' 'Aucun problème'),
-        (Ligne-Etat 'Plantages (30 jours)' 'OK' '0 relevé(s)'), (Ligne-Etat 'Mises à jour Windows' 'OK' 'Dernière le 15/12/2026'), (Ligne-Etat 'Wi-Fi / réseau' 'OK' 'Connecté à internet'))
+        (Ligne-Etat 'Mémoire RAM' 'OK' '41 % utilisée'), (Ligne-Etat 'Espace libre (Windows)' 'OK' '22 % libre sur C:'), (Ligne-Etat 'Pilotes' 'Warn' '8 à installer ou à réparer'),
+        (Ligne-Etat 'Plantages (30 jours)' 'OK' '0 relevé(s)'), (Ligne-Etat 'Mises à jour Windows' 'OK' 'Dernière le 15/12/2026'), (Ligne-Etat 'Wi-Fi / réseau' 'OK' 'Connecté à internet')))
     $gardes = $script:Pages[$P_Outils]; $script:Pages[$P_Outils] = New-Object System.Collections.ArrayList
     Verifier 'la courbe a ses donnees' ($script:Hist.Count -eq 200)
     foreach ($duo in @($P_Accueil, 'windows'), @($P_Live, 'windows-ventilos'), @($P_Check, 'windows-checklist'), @($P_Outils, 'windows-outils')) {

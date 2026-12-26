@@ -4,7 +4,7 @@
     Lancer via LANCER-DIAGNOSTIC.bat (droits administrateur demandés automatiquement).
 #>
 
-$Version = '10.1'
+$Version = '10.2'
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference    = 'SilentlyContinue'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms
@@ -120,26 +120,70 @@ function Ligne-Etat($nom, $etat, $detail) {
 }
 # Une solution simple pour chaque problème (le premier motif trouvé gagne)
 $Conseils = @(
-    @{ Motif = 'PANNE IMMINENTE|santé MAUVAISE'; Texte = 'Copie tout de suite tes fichiers importants sur un autre disque, puis remplace ce disque.' }
-    @{ Motif = 'santé « Attention »';      Texte = 'Sauvegarde tes fichiers et refais une analyse dans quelques jours pour voir si ça s''aggrave.' }
-    @{ Motif = '^SSD .* usé';               Texte = 'Le SSD approche de sa fin de vie prévue. Garde une sauvegarde à jour et prévois son remplacement.' }
-    @{ Motif = '^Disque .* très chaud';     Texte = 'Vérifie que l''air circule bien autour du disque. Sur un SSD NVMe, un petit dissipateur aide beaucoup.' }
-    @{ Motif = 'est plein à';               Texte = 'Paramètres > Système > Stockage : supprime les fichiers temporaires, vide la corbeille et désinstalle ce qui ne sert plus.' }
-    @{ Motif = '^RAM utilisée';             Texte = 'Ferme les programmes inutiles (Ctrl + Maj + Échap montre les plus gourmands). Si ça revient souvent, ajoute de la RAM.' }
-    @{ Motif = 'Carte graphique en erreur'; Texte = 'Réinstalle le pilote depuis le site de NVIDIA, AMD ou Intel, puis redémarre le PC.' }
-    @{ Motif = 'problème de pilote';        Texte = 'Va dans la page Périphériques et utilise « Réparer les pilotes ».' }
-    @{ Motif = 'Batterie usée';             Texte = 'L''autonomie a beaucoup baissé. La batterie peut être remplacée ; si elle gonfle, n''utilise plus le PC.' }
-    @{ Motif = 'pas activé';                Texte = 'Paramètres > Système > Activation : entre ta clé ou connecte le compte Microsoft lié à ta licence.' }
-    @{ Motif = 'Pare-feu';                  Texte = 'Ouvre « Sécurité Windows » > Pare-feu et protection du réseau, et active-le pour chaque réseau.' }
-    @{ Motif = '(processeur|graphique) est à'; Texte = 'Ferme les programmes lourds, enlève la poussière et vérifie que les ventilateurs tournent.' }
-    @{ Motif = 'antivirus|Antivirus';           Texte = 'Ouvre « Sécurité Windows » et active la protection en temps réel (gratuite et déjà installée).' }
-    @{ Motif = 'arrêts brutaux';            Texte = 'Regarde les plantages dans « Sécurité & santé », puis lance le test de la RAM et le test de refroidissement.' }
-    @{ Motif = 'Aucune mise à jour';        Texte = 'Paramètres > Windows Update > Rechercher des mises à jour.' }
-    @{ Motif = '^Carte graphique .* chaude'; Texte = 'Ventile mieux le boîtier et enlève la poussière de la carte graphique. Vérifie que ses ventilateurs tournent.' }
-    @{ Motif = '^Disque lent';             Texte = 'Ferme les logiciels qui utilisent le disque et recommence. S''il reste lent, sauvegarde tes fichiers et envisage un SSD.' }
-    @{ Motif = 'Refroidissement';           Texte = 'Enlève la poussière et dégage les aérations. Si rien ne change, la pâte thermique est peut-être à refaire.' }
+    @{ Motif = 'PANNE IMMINENTE|santé MAUVAISE'; Page = 'P_Disk'
+       Quoi = 'Le disque a détecté lui-même qu''il est en train de lâcher. Il peut s''arrêter d''un coup, avec tes fichiers dedans.'
+       Texte = 'Copie tout de suite tes fichiers importants sur un autre disque, puis remplace ce disque.' }
+    @{ Motif = 'santé « Attention »'; Page = 'P_Disk'
+       Quoi = 'Le disque marche encore, mais il a relevé des anomalies. C''est parfois le début d''une panne.'
+       Texte = 'Sauvegarde tes fichiers et refais une analyse dans quelques jours pour voir si ça s''aggrave.' }
+    @{ Motif = '^SSD .* usé'; Page = 'P_Disk'
+       Quoi = 'Un SSD s''use un peu à chaque écriture. Celui-ci a déjà beaucoup servi.'
+       Texte = 'Le SSD approche de sa fin de vie prévue. Garde une sauvegarde à jour et prévois son remplacement.' }
+    @{ Motif = '^Disque .* très chaud'; Page = 'P_Disk'
+       Quoi = 'Un disque trop chaud ralentit pour se protéger, et il vieillit plus vite.'
+       Texte = 'Vérifie que l''air circule bien autour du disque. Sur un SSD NVMe, un petit dissipateur aide beaucoup.' }
+    @{ Motif = 'est plein à'; Page = 'P_Disk'
+       Quoi = 'Quand un disque est presque plein, Windows ralentit et les mises à jour peuvent échouer.'
+       Texte = 'Paramètres > Système > Stockage : supprime les fichiers temporaires, vide la corbeille et désinstalle ce qui ne sert plus.'
+       Bouton = 'Ouvrir le réglage Stockage'; Ouvre = 'ms-settings:storagesense' }
+    @{ Motif = '^RAM utilisée'; Page = 'P_Ram'
+       Quoi = 'La RAM garde les programmes ouverts. Quand elle est pleine, le PC se sert du disque à la place et il rame.'
+       Texte = 'Ferme les programmes inutiles (Ctrl + Maj + Échap montre les plus gourmands). Si ça revient souvent, ajoute de la RAM.'
+       Bouton = 'Voir les programmes ouverts'; Ouvre = 'taskmgr.exe' }
+    @{ Motif = 'Carte graphique en erreur'; Page = 'P_Gpu'
+       Quoi = 'Windows n''arrive pas à utiliser la carte graphique correctement. Les jeux et l''affichage peuvent être lents ou planter.'
+       Texte = 'Réinstalle le pilote depuis le site de NVIDIA, AMD ou Intel, puis redémarre le PC.' }
+    @{ Motif = 'pilote\(s\)'; Page = 'P_Peri'
+       Quoi = 'Un pilote est le petit programme qui permet à Windows d''utiliser une pièce du PC. Sans lui, cette pièce marche mal ou pas du tout.'
+       Texte = 'Installe les pilotes proposés par le fabricant de ton PC ou de ta carte mère. Le bouton ouvre la recherche pour ton modèle.'
+       Bouton = 'Chercher mes pilotes'; Ouvre = 'pilotes' }
+    @{ Motif = 'Batterie usée'; Page = 'P_Bat'
+       Quoi = 'Une batterie perd de la capacité avec le temps. Celle-ci tient beaucoup moins longtemps qu''au début.'
+       Texte = 'L''autonomie a beaucoup baissé. La batterie peut être remplacée ; si elle gonfle, n''utilise plus le PC.' }
+    @{ Motif = 'pas activé'; Page = 'P_Sec'
+       Quoi = 'Windows n''a pas de licence reconnue. Le PC marche, mais certains réglages sont bloqués.'
+       Texte = 'Paramètres > Système > Activation : entre ta clé ou connecte le compte Microsoft lié à ta licence.'
+       Bouton = 'Ouvrir l''activation'; Ouvre = 'ms-settings:activation' }
+    @{ Motif = 'Pare-feu'; Page = 'P_Sec'
+       Quoi = 'Le pare-feu bloque les connexions non voulues venant du réseau. Sans lui, le PC est plus exposé.'
+       Texte = 'Ouvre « Sécurité Windows » > Pare-feu et protection du réseau, et active-le pour chaque réseau.'
+       Bouton = 'Ouvrir Sécurité Windows'; Ouvre = 'windowsdefender:' }
+    @{ Motif = '(processeur|graphique) est à'; Page = 'P_Live'
+       Quoi = 'Le PC est trop chaud en ce moment. Il va ralentir, et peut s''éteindre pour se protéger.'
+       Texte = 'Ferme les programmes lourds, enlève la poussière et vérifie que les ventilateurs tournent.' }
+    @{ Motif = 'antivirus|Antivirus'; Page = 'P_Sec'
+       Quoi = 'L''antivirus surveille les fichiers et bloque les virus. En ce moment, rien ne protège le PC.'
+       Texte = 'Ouvre « Sécurité Windows » et active la protection en temps réel (gratuite et déjà installée).'
+       Bouton = 'Ouvrir Sécurité Windows'; Ouvre = 'windowsdefender:' }
+    @{ Motif = 'arrêts brutaux'; Page = 'P_Sec'
+       Quoi = 'Le PC s''est éteint ou a planté tout seul plusieurs fois. Les causes courantes sont la chaleur, la RAM, un pilote ou l''alimentation.'
+       Texte = 'Regarde les plantages dans « Sécurité & santé », puis lance le test de la RAM et le test de refroidissement.' }
+    @{ Motif = 'Aucune mise à jour'; Page = 'P_Sec'
+       Quoi = 'Les mises à jour corrigent des failles de sécurité et des bugs. Sans elles, le PC devient moins sûr.'
+       Texte = 'Paramètres > Windows Update > Rechercher des mises à jour.'
+       Bouton = 'Ouvrir Windows Update'; Ouvre = 'ms-settings:windowsupdate' }
+    @{ Motif = '^Carte graphique .* chaude'; Page = 'P_Outils'
+       Quoi = 'Pendant le test, la carte graphique est montée haut en température. En jeu, elle peut ralentir pour se protéger.'
+       Texte = 'Ventile mieux le boîtier et enlève la poussière de la carte graphique. Vérifie que ses ventilateurs tournent.' }
+    @{ Motif = '^Disque lent'; Page = 'P_Outils'
+       Quoi = 'Le disque lit les fichiers lentement. Windows, les jeux et les programmes mettent plus de temps à s''ouvrir.'
+       Texte = 'Ferme les logiciels qui utilisent le disque et recommence. S''il reste lent, sauvegarde tes fichiers et envisage un SSD.' }
+    @{ Motif = 'Refroidissement'; Page = 'P_Outils'
+       Quoi = 'En plein effort, le processeur chauffe trop. En jeu ou en montage, le PC peut ralentir ou s''éteindre.'
+       Texte = 'Enlève la poussière et dégage les aérations. Si rien ne change, la pâte thermique est peut-être à refaire.' }
 )
-function Conseil($msg) { foreach ($x in $Conseils) { if ($msg -match $x.Motif) { return $x.Texte } } }
+function Fiche-Conseil($msg) { foreach ($x in $Conseils) { if ($msg -match $x.Motif) { return $x } } }
+function Conseil($msg) { (Fiche-Conseil $msg).Texte }
 # Ce qui chauffe en ce moment, en plus des alertes de l'analyse
 function Alertes-Toutes {
     foreach ($a in $script:Alertes) { $a }
@@ -182,6 +226,7 @@ function Comparer-Mesures($avant, $apres) {
 function Suivre-Evolution($mesure, $idPC) {
     $sha = [Security.Cryptography.SHA256]::Create()
     $id = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($idPC))[0..5] | ForEach-Object { $_.ToString('x2') })
+    $script:IdPC = $id; if ($Partage) { $Partage.IdPC = $id }
     $f = Join-Path $DossRap "historique-$id.jsonl"
     $jour = Get-Date -Format 'yyyy-MM-dd'
     $lignes = @(if (Test-Path $f) { [IO.File]::ReadAllLines($f) | Where-Object { $_ } })
@@ -231,6 +276,125 @@ function Nommer-Disque([string]$instance, $disques, $lettres) {
     $l = $lettres["$($d.Index)"]
     "le disque $("$($d.Model)".Trim()) ($(Taille $d.Size)$(if ($l) { ", $l" }))"
 }
+# Traduit un appareil en erreur en mots simples : quelle pièce, quelle marque, quoi faire
+function Decrire-Peripherique($p) {
+    $ids = "$($p.PNPDeviceID) $($p.HardwareID -join ' ') $($p.CompatibleID -join ' ')"
+    $marque = '-'
+    foreach ($m in @('VEN_1022|VEN_1002|VID_1022', 'AMD'), @('VEN_8086|VID_8087', 'Intel'), @('VEN_10EC|VID_0BDA', 'Realtek'), @('VEN_14C3|VID_0E8D', 'MediaTek'), @('VEN_14E4|VID_0A5C', 'Broadcom'),
+        @('VEN_10DE', 'NVIDIA'), @('VEN_168C|VEN_17CB|VID_0CF3', 'Qualcomm'), @('VEN_1B21|VID_174C', 'ASMedia'), @('VID_0A12', 'CSR'), @('VID_0B05', 'ASUS')) { if ($ids -match $m[0]) { $marque = $m[1]; break } }
+    $piece, $famille = if ($p.PNPClass -eq 'Bluetooth' -or $p.Name -match 'Bluetooth') { 'Bluetooth', 'Bluetooth' }
+        elseif ($ids -match 'CC_0280') { 'Carte Wi-Fi', 'Wi-Fi' }
+        elseif ($ids -match 'CC_02') { 'Carte réseau', 'réseau' }
+        elseif ($ids -match 'CC_03') { 'Carte graphique', 'carte graphique' }
+        elseif ($ids -match 'CC_04') { 'Son (audio)', 'son' }
+        elseif ($ids -match 'CC_0C03') { 'Ports USB', 'chipset' }
+        elseif ($ids -match 'CC_01') { 'Contrôleur de disque', 'disque' }
+        elseif ($ids -match '^(PCI|ACPI)\\') { 'Pièce de la carte mère (chipset)', 'chipset' }
+        elseif ($ids -match '^(USB|HID)\\') { 'Appareil USB', 'USB' }
+        else { 'Appareil non reconnu', 'autre' }
+    [pscustomobject]@{ Piece = $piece; Famille = $famille; Marque = $marque; Nom = "$($p.Name)".Trim() }
+}
+function Texte-Code([int]$code) {
+    switch ($code) {
+        10 { 'ne démarre pas' } 14 { 'attend un redémarrage du PC' } 28 { 'pilote manquant' } 31 { 'pilote qui ne se charge pas' } 39 { 'pilote abîmé ou absent' }
+        43 { 'arrêté après une erreur' } 45 { 'débranché' } 52 { 'pilote refusé par Windows' } default { 'problème de pilote' }
+    }
+}
+function Solution-Pilote($famille, [int]$code) {
+    if ($code -eq 14) { return 'Redémarre le PC.' }
+    switch ($famille) {
+        'chipset'   { 'Installe le pilote « chipset » du fabricant de la carte mère.' }
+        'Wi-Fi'     { 'Installe le pilote Wi-Fi du fabricant du PC ou de la carte mère.' }
+        'Bluetooth' { 'Installe le pilote Bluetooth. Si c''est une clé USB Bluetooth, débranche-la puis rebranche-la.' }
+        'USB'       { 'Débranche l''appareil, rebranche-le sur une autre prise, puis cherche son pilote.' }
+        'carte graphique' { 'Installe le pilote depuis le site de NVIDIA, AMD ou Intel.' }
+        default     { 'Cherche le pilote sur le site du fabricant du PC ou de la carte mère.' }
+    }
+}
+# Vitesse écrite dans la référence d'une barrette de RAM (6400 Series, F5-6000J…, CMK…B6000C36, KF560C36)
+function Vitesse-Annoncee([string]$type, [string]$ref) {
+    if ($ref -match '^KF[45](\d\d)[CS]') { return [int]$Matches[1] * 100 }
+    $connues = if ($type -eq 'DDR5') { 5200, 5600, 6000, 6200, 6400, 6600, 6800, 7000, 7200, 7600, 7800, 8000, 8200, 8400 } elseif ($type -eq 'DDR4') { 2666, 2933, 3000, 3200, 3333, 3466, 3600, 3733, 3800, 4000, 4133, 4266, 4400 } else { @() }
+    foreach ($m in [regex]::Matches($ref, '(?<!\d)\d{4}(?!\d)')) { if ([int]$m.Value -in $connues) { return [int]$m.Value } }
+}
+# Fréquence de chaque écran : actuelle, et la plus haute que Windows propose dans la même définition
+function Lire-Frequences {
+    if (-not ('DiagEcrans' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class DiagEcrans {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct DD { public int cb; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Nom; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Texte; public int Etat; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Id; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string Cle; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct DM { [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Nom; public short a, b, Taille, d; public int e, X, Y, f, g; public short h, i, j, k, l; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string Forme; public short m; public int Bits, L, H, Drapeaux, Hz, n, o, p, q, r, s, t, u; }
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string n, uint i, ref DD d, uint f);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string n, int i, ref DM m);
+  public class Ecran { public string Id; public int L, H, Hz, HzMax; }
+  public static List<Ecran> Lister() {
+    var res = new List<Ecran>(); var c = new DD(); c.cb = Marshal.SizeOf(typeof(DD));
+    for (uint i = 0; EnumDisplayDevicesW(null, i, ref c, 0); i++) {
+      if ((c.Etat & 1) == 0) continue;
+      var m = new DM(); m.Taille = (short)Marshal.SizeOf(typeof(DM));
+      if (!EnumDisplaySettingsW(c.Nom, -1, ref m)) continue;
+      var e = new Ecran { L = m.L, H = m.H, Hz = m.Hz, HzMax = m.Hz };
+      var x = new DM(); x.Taille = m.Taille;
+      for (int k = 0; EnumDisplaySettingsW(c.Nom, k, ref x); k++) if (x.L == e.L && x.H == e.H && (x.Drapeaux & 2) == 0 && x.Hz > e.HzMax) e.HzMax = x.Hz;
+      var o = new DD(); o.cb = c.cb; if (EnumDisplayDevicesW(c.Nom, 0, ref o, 0)) { var z = (o.Id ?? "").Split('\\'); e.Id = z.Length > 1 ? z[1] : ""; }
+      res.Add(e);
+    }
+    return res;
+  }
+}
+'@
+    }
+    [DiagEcrans]::Lister()
+}
+# Place du disque que Windows ne montre pas : Linux en double démarrage, partition sans lettre, place vide
+function Autres-Systemes($partitions, $disques) {
+    $linux = '0fc63daf-8483-4772-8e79-3d69d8477de4|0657fd6d-a4ab-43c4-84e5-0933c84b4f4f|4f68bce3-e8cd-4db1-96e7-fbcaf984b709|933ac7e1-2eb4-4f13-b844-0e14e2aef915|ca7d7ccb-63ed-4c53-861c-1742536059cc|e6d6d379-f507-44c2-a23c-238f2a3df928'
+    foreach ($x in $partitions) {
+        if ("$($x.GptType)" -match $linux -or $x.MbrType -in 130, 131, 142) { [pscustomobject]@{ Genre = 'linux'; Disque = $x.DiskNumber; Taille = [double]$x.Size } }
+        elseif (-not "$($x.DriveLetter)".Trim([char]0, ' ') -and "$($x.GptType)" -match 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7' -and $x.Size -ge 20GB) { [pscustomobject]@{ Genre = 'cachee'; Disque = $x.DiskNumber; Taille = [double]$x.Size } }
+    }
+    foreach ($x in $disques) { if ($x.LargestFreeExtent -ge 5GB) { [pscustomobject]@{ Genre = 'vide'; Disque = $x.Number; Taille = [double]$x.LargestFreeExtent } } }
+}
+function Expliquer-Source([string]$nom) {
+    switch -Regex ($nom) {
+        'DistributedCOM'       { 'Message interne de Windows. Très courant et sans gravité.'; break }
+        '^BTH'                 { 'Bluetooth : pilote absent, ou appareil mal relié.'; break }
+        'Service Control'      { 'Un programme de fond n''a pas démarré ou s''est arrêté.'; break }
+        'volsnap'              { 'Points de restauration : souvent un manque de place.'; break }
+        'volmgr'               { 'Gestion des disques, souvent après un arrêt brutal.'; break }
+        'WindowsUpdate'        { 'Une mise à jour n''a pas pu s''installer. Relance Windows Update.'; break }
+        'Kernel-Power|EventLog' { 'Le PC s''est éteint sans passer par « Arrêter ».'; break }
+        '^(disk|Ntfs|storahci|stornvme)' { 'Erreur de disque. À surveiller : garde une sauvegarde.'; break }
+        'WHEA'                 { 'Erreur signalée par le matériel (processeur, RAM ou carte mère).'; break }
+        'DNS|Dhcp|Tcpip|Netwtw' { 'Problème de réseau, souvent passager.'; break }
+        'Display|nvlddmkm|amdkmdag|amdwddmg' { 'La carte graphique ou son pilote a eu un raté.'; break }
+        'TPM'                  { 'Puce de sécurité du PC. Souvent sans gravité.'; break }
+        default                { 'Message de Windows ou d''un programme.' }
+    }
+}
+function Expliquer-Controle([string]$nom) {
+    switch ($nom) {
+        'Windows activé'              { 'Windows a une licence valable.' }
+        'Antivirus'                   { 'Bloque les virus et les programmes dangereux.' }
+        'Pare-feu'                    { 'Bloque les connexions non voulues.' }
+        'Santé des disques'           { 'L''avis de Windows sur l''état de tes disques.' }
+        'Prédiction de panne (SMART)' { 'Le disque prévient lui-même s''il va lâcher.' }
+        'Mémoire RAM'                 { 'La place pour les programmes ouverts. Presque pleine, le PC rame.' }
+        'Espace libre (Windows)'      { 'Windows a besoin de place pour bien marcher.' }
+        'Pilotes'                     { 'Les petits programmes qui font marcher chaque pièce du PC.' }
+        'Plantages (30 jours)'        { 'Écrans bleus et arrêts d''un coup.' }
+        'Mises à jour Windows'        { 'Elles corrigent des failles et des bugs.' }
+        'Wi-Fi / réseau'              { 'Le PC arrive à aller sur internet.' }
+        'Batterie'                    { 'Ce qu''il reste de sa capacité du début.' }
+        'Température CPU'             { 'Chaleur du processeur. Normal sous 85 °C.' }
+        'Température GPU'             { 'Chaleur de la carte graphique. Normal sous 80 °C.' }
+        'Ventilateur'                 { 'Il évacue la chaleur. À l''arrêt quand le PC est froid, c''est normal.' }
+        'Charge CPU'                  { 'Ce que le processeur est en train de faire.' }
+        default                       { '' }
+    }
+}
+function Avec-Explication($rows) { foreach ($x in $rows) { [pscustomobject]@{ 'Contrôle' = $x.'Contrôle'; 'Résultat' = $x.'Résultat'; 'C''est quoi ?' = (Expliquer-Controle $x.'Contrôle') } } }
 # État d'un antivirus d'après Windows : le chiffre du milieu de productState vaut 1 quand la protection est active
 function Antivirus-Actif($etat) { ((([int64]$etat) -shr 12) -band 0xF) -eq 1 }
 function Scan-Tout {
@@ -254,6 +418,10 @@ function Scan-Tout {
     $script:Portable = $portable
     $script:InfoPC = "$($cs.Manufacturer) $($cs.Model)"
     if ($Partage) { $Partage.Portable = $portable; $Partage.InfoPC = $script:InfoPC }
+
+    $astuces = New-Object System.Collections.ArrayList
+    $autres = @(Autres-Systemes @(Get-Partition) @(Get-Disk))
+    $linux = @($autres | Where-Object { $_.Genre -eq 'linux' })
 
     # ---------------- CPU
     Statut 'Analyse du processeur…'
@@ -296,9 +464,15 @@ function Scan-Tout {
         'Emplacements'     = $(if ($baie.MemoryDevices) { "$($baie.MemoryDevices) au total, $([math]::Max(0, $baie.MemoryDevices - $barrettes.Count)) libre(s)" } else { '-' })
         'Maximum supporté' = $(if ($baie.MaxCapacityEx) { Taille ($baie.MaxCapacityEx * 1KB) } else { '-' })
     })
+    # RAM bridée : fréquent sur un PC fixe où le profil EXPO / XMP n'a jamais été activé
+    $annoncee = ($barrettes | ForEach-Object { Vitesse-Annoncee $typeRam "$($_.PartNumber)" } | Measure-Object -Minimum).Minimum
+    if (-not $portable -and $annoncee -and $vitRam -and $annoncee -ge $vitRam + 200) {
+        [void]$astuces.Add([pscustomobject]@{ 'Réglage' = "RAM à $vitRam MT/s au lieu de $annoncee"; 'C''est quoi ?' = 'D''après sa référence, ta RAM peut aller plus vite. Certains jeux y gagnent un peu de fluidité.'
+            'Que faire ?' = 'Dans le BIOS, active EXPO (AMD) ou XMP (Intel). Si le PC devient instable, remets comme avant.' })
+    }
     TabB $P_Ram 'Barrettes installées' ($barrettes | ForEach-Object {
         [pscustomobject]@{
-            'Emplacement' = Txt $_.DeviceLocator
+            'Emplacement' = "$(Txt $_.DeviceLocator)$(if ("$($_.BankLabel)".Trim()) { " ($("$($_.BankLabel)".Trim()))" })"
             'Capacité'    = Taille $_.Capacity
             'Type'        = Txt $typesRam[[int]$_.SMBIOSMemoryType]
             'Vitesse'     = "$($_.ConfiguredClockSpeed) MT/s (max $($_.Speed))"
@@ -332,15 +506,23 @@ function Scan-Tout {
     $marquesEcran = @{ SAM = 'Samsung'; AUO = 'AU Optronics'; BOE = 'BOE'; LGD = 'LG Display'; GSM = 'LG'; DEL = 'Dell'; ACR = 'Acer'; AOC = 'AOC'; HWP = 'HP'; LEN = 'Lenovo'; CMN = 'Innolux'; SHP = 'Sharp'; IVO = 'InfoVision'; BNQ = 'BenQ'; PHL = 'Philips'; AUS = 'ASUS'; MSI = 'MSI'; VSC = 'ViewSonic'; IVM = 'iiyama'; SNY = 'Sony'; NCP = 'Najing CEC'; CSO = 'CSOT'; HKC = 'HKC'; GBT = 'Gigabyte'; XMI = 'Xiaomi' }
     $params = @{}
     Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams | ForEach-Object { $params[$_.InstanceName] = $_ }
+    $frequences = @(Lire-Frequences)
     $ecrans = Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+        $idEcran = ("$($_.InstanceName)" -split '\\')[1]
+        $fq = $frequences | Where-Object { $_.Id -and $_.Id -eq $idEcran } | Select-Object -First 1
         $code = (-join ($_.ManufacturerName | Where-Object { $_ } | ForEach-Object { [char]$_ })).Trim()
         $nom  = (-join ($_.UserFriendlyName | Where-Object { $_ } | ForEach-Object { [char]$_ })).Trim()
         $pp   = $params[$_.InstanceName]
         $diag = if ($pp.MaxHorizontalImageSize) { '{0:N1}"' -f ([math]::Sqrt([math]::Pow($pp.MaxHorizontalImageSize, 2) + [math]::Pow($pp.MaxVerticalImageSize, 2)) / 2.54) } else { '-' }
+        if ($fq -and $fq.HzMax -ge $fq.Hz + 10) {
+            [void]$astuces.Add([pscustomobject]@{ 'Réglage' = "Écran $nom à $($fq.Hz) Hz au lieu de $($fq.HzMax)"; 'C''est quoi ?' = 'Les Hz sont le nombre d''images par seconde de l''écran. Plus il y en a, plus les mouvements sont fluides.'
+                'Que faire ?' = "Paramètres > Système > Affichage > Affichage avancé : choisis $($fq.HzMax) Hz." })
+        }
         [pscustomobject]@{
             'Marque'   = $(if ($marquesEcran[$code]) { $marquesEcran[$code] } else { $code })
             'Modèle'   = $(if ($nom) { $nom } else { 'Écran intégré' })
             'Taille'   = $diag
+            'Fréquence' = $(if ($fq) { "$($fq.Hz) Hz$(if ($fq.HzMax -ge $fq.Hz + 10) { " (peut monter à $($fq.HzMax) Hz)" })" } else { '-' })
             'Fabriqué' = $(if ($_.YearOfManufacture) { "$($_.YearOfManufacture)" } else { '-' })
         }
     }
@@ -355,12 +537,13 @@ function Scan-Tout {
         'N° série'   = Txt $mb.SerialNumber
     })
     $secure = Confirm-SecureBootUEFI
+    $txtSecure = if ($secure) { OK 'Activé' } elseif ($secure -eq $false) { $(if ($linux.Count) { 'Désactivé. Ne l''active pas sans vérifier : ton Linux pourrait ne plus démarrer' } else { 'Désactivé. Demandé par certains jeux, comme Valorant' }) } else { '-' }
     KVB $P_Mb 'BIOS / UEFI' ([ordered]@{
         'Fabricant'         = Txt $bios.Manufacturer
         'Version'           = Txt $bios.SMBIOSBIOSVersion
         'Date'              = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('dd/MM/yyyy') } else { '-' })
         'Mode de démarrage' = $(if ($null -ne $secure) { 'UEFI' } else { 'BIOS (Legacy) / inconnu' })
-        'Secure Boot'       = $(if ($secure) { OK 'Activé' } elseif ($secure -eq $false) { Warn 'Désactivé' } else { '-' })
+        'Secure Boot'       = $txtSecure
     })
     KVB $P_Mb 'Ordinateur' ([ordered]@{
         'Fabricant'      = Txt $cs.Manufacturer
@@ -391,16 +574,18 @@ function Scan-Tout {
         $temp = '-'
         if ($r.Temperature) {
             $temp = "$($r.Temperature) °C"
-            if ($r.Temperature -ge 65) { $temp = Bad $temp; Alerte 'orange' "Disque $nomD très chaud : $($r.Temperature) °C." }
-            elseif ($r.Temperature -ge 55) { $temp = Warn $temp } else { $temp = OK $temp }
+            $chaud = if ($d.BusType -eq 'NVMe') { 75 } else { 65 }   # un SSD NVMe supporte plus de chaleur
+            if ($r.Temperature -ge $chaud) { $temp = Bad $temp; Alerte 'orange' "Disque $nomD très chaud : $($r.Temperature) °C." }
+            elseif ($r.Temperature -ge $chaud - 10) { $temp = Warn $temp } else { $temp = OK $temp }
         }
         $usure = '-'
-        if ($null -ne $r.Wear) {
+        $externe = $d.BusType -in 'USB', 'SD', 'MMC'   # une clé USB ne connaît pas son usure
+        if ($null -ne $r.Wear -and -not $externe) {
             $usures += @{ Nom = "$($d.FriendlyName)"; Val = [double]$r.Wear }
             $usure = Pct $r.Wear "$($r.Wear) % (100 % = fin de vie)"
             if ($r.Wear -ge 80) { Alerte 'orange' "SSD $nomD usé à $($r.Wear) %." }
         }
-        $type = switch ($d.MediaType) { 'SSD' { 'SSD' } 'HDD' { 'Disque dur (HDD)' } default { 'Inconnu' } }
+        $type = switch ($d.MediaType) { 'SSD' { 'SSD' } 'HDD' { 'Disque dur (HDD)' } default { $(if ($externe) { 'Clé USB ou disque externe' } else { 'Inconnu' }) } }
         if ($d.BusType -eq 'NVMe') { $type = 'SSD NVMe' }
         $disquesResume += "$(Taille $d.Size) $type"
         KVB $P_Disk $d.FriendlyName ([ordered]@{
@@ -431,6 +616,15 @@ function Scan-Tout {
             'Rempli'  = Pct $pct ('{0:N0} %' -f $pct)
         }
     })
+
+    if ($autres.Count) {
+        TabB $P_Disk 'Place que Windows ne montre pas' ($autres | Group-Object Genre, Disque | ForEach-Object {
+            $g = $_.Group[0]
+            [pscustomobject]@{ 'Quoi' = $(switch ($g.Genre) { 'linux' { 'Linux (double démarrage)' } 'cachee' { 'Partition sans lettre' } default { 'Place vide' } })
+                'Taille' = Taille ($_.Group | Measure-Object Taille -Sum).Sum
+                'C''est quoi ?' = $(switch ($g.Genre) { 'linux' { 'Un autre système est installé ici. C''est normal : ne formate pas cette place.' } 'cachee' { 'Peut contenir un autre Windows ou des fichiers. Ne la formate pas sans vérifier.' } default { 'Pas encore utilisée. Tu peux en faire un nouveau lecteur dans la Gestion des disques.' } }) }
+        })
+    }
 
     # ---------------- Réseau
     Statut 'Analyse du réseau…'
@@ -488,11 +682,18 @@ function Scan-Tout {
     # ---------------- Périphériques
     Statut 'Analyse des périphériques…'
     $pnp = @(Get-CimInstance Win32_PnPEntity)
-    $pbs = $pnp | Where-Object { $_.ConfigManagerErrorCode -notin $null, 0, 22, 24, 45 } | ForEach-Object {
-        [pscustomobject]@{ 'Périphérique' = Txt $_.Name; 'Problème' = Bad "Code $($_.ConfigManagerErrorCode)"; 'Catégorie' = Txt $_.PNPClass }
+    $pbs = @($pnp | Where-Object { $_.ConfigManagerErrorCode -notin $null, 0, 22, 24, 45 } | ForEach-Object { $q = Decrire-Peripherique $_; $q | Add-Member Code ([int]$_.ConfigManagerErrorCode); $q })
+    if ($pbs.Count) {
+        $familles = @($pbs | Group-Object Famille | Sort-Object Count -Descending | ForEach-Object { $_.Name })
+        Alerte 'orange' "$($pbs.Count) pilote(s) manquant(s) ou en erreur : $($familles -join ', ')."
+        # Les appareils identiques sont regroupés, avec des mots simples plutôt qu'un numéro d'erreur
+        TabB $P_Peri 'Pilotes à installer ou à réparer' ($pbs | Group-Object Piece, Marque, Code | Sort-Object Count -Descending | ForEach-Object {
+            $g = $_.Group[0]
+            [pscustomobject]@{ 'Appareil' = "$($g.Piece)$(if ($_.Count -gt 1) { " × $($_.Count)" })"; 'Marque' = $g.Marque
+                'Problème' = Bad "$(Texte-Code $g.Code) (code $($g.Code))"; 'Que faire ?' = Solution-Pilote $g.Famille $g.Code }
+        })
     }
-    if (@($pbs).Count) { Alerte 'orange' "$(@($pbs).Count) périphérique(s) avec un problème de pilote (voir Périphériques)." }
-    if (@($pbs).Count) { TabB $P_Peri 'Périphériques en erreur' $pbs } elseif ($pnp.Count) { TxtB $P_Peri 'Périphériques en erreur' (OK 'Aucun problème de pilote.') } else { TxtB $P_Peri 'Périphériques en erreur' 'Non vérifié' }
+    elseif ($pnp.Count) { TxtB $P_Peri 'Pilotes' (OK 'Aucun problème de pilote.') } else { TxtB $P_Peri 'Pilotes' 'Non vérifié' }
     # Code 22 : désactivé par quelqu'un, ce n'est pas une panne
     $coupes = @($pnp | Where-Object { $_.ConfigManagerErrorCode -eq 22 })
     if ($coupes.Count) { TabB $P_Peri 'Périphériques désactivés dans Windows' ($coupes | ForEach-Object { [pscustomobject]@{ 'Périphérique' = Txt $_.Name; 'Catégorie' = Txt $_.PNPClass } }) }
@@ -534,7 +735,7 @@ function Scan-Tout {
         'Antivirus'        = $(if (-not $avLu) { 'Non vérifié' } elseif ($avActifs.Count) { OK $avNoms } elseif ($av.Count) { Bad "$avNoms (désactivé)" } else { Bad 'Aucun' })
         'Pare-feu'         = $(switch ($etatFw) { 'OK' { OK $(if ($autreFw.Count) { "$($autreFw[0].displayName)" } else { 'Activé' }) } 'Warn' { Warn "Partiel ($($fw.Count)/3 profils)" } 'Bad' { Bad 'Désactivé' } default { 'Non vérifié' } })
         'Puce TPM'         = $(if ($tpm.TpmPresent) { OK ("Présente" + $(if ($tpmVer) { " (v$(($tpmVer -split ',')[0].Trim()))" })) } else { Warn 'Absente / désactivée' })
-        'Secure Boot'      = $(if ($secure) { OK 'Activé' } elseif ($secure -eq $false) { Warn 'Désactivé' } else { '-' })
+        'Secure Boot'      = $txtSecure
         'BitLocker (C:)'   = $(if ($bl.ProtectionStatus -eq 'On') { OK 'Disque chiffré' } elseif ($bl) { 'Non chiffré' } else { '-' })
     })
     $depuis7  = (Get-Date).AddDays(-7)
@@ -566,7 +767,7 @@ function Scan-Tout {
         [pscustomobject]@{ 'Date' = $_.Date.ToString('dd/MM/yyyy HH:mm'); 'Type' = $_.Type }
     })
     TabB $P_Sec 'Erreurs les plus fréquentes (7 jours)' ($erreurs | Group-Object ProviderName | Sort-Object Count -Descending | Select-Object -First 10 | ForEach-Object {
-        [pscustomobject]@{ 'Source' = $_.Name; 'Nombre' = $_.Count; 'Dernier message' = ((($_.Group | Select-Object -First 1).Message -split "`n")[0]) }
+        [pscustomobject]@{ 'Source' = $_.Name -replace '^Microsoft-Windows-', ''; 'Nombre' = $_.Count; 'C''est quoi ?' = (Expliquer-Source $_.Name); 'Dernier message' = ((($_.Group | Select-Object -First 1).Message -split "`n")[0]) }
     })
 
     # ---------------- Logiciels
@@ -591,7 +792,7 @@ function Scan-Tout {
         Ligne-Etat 'Prédiction de panne (SMART)' $(if ($pannes.Count) {'Bad'} elseif ($predictions.Count) {'OK'} else {'Info'}) $(if ($pannes.Count) {"Panne annoncée par $($pannes -join ' ; '), sauvegarde tes fichiers"} elseif ($predictions.Count) {'Aucune panne annoncée'} else {'Non fournie par les disques de ce PC'})
         Ligne-Etat 'Mémoire RAM' $(if (-not $totalRam) {'NV'} elseif ($pctRam -ge 90) {'Warn'} else {'OK'}) ('{0:N0} % utilisée' -f $pctRam)
         Ligne-Etat 'Espace libre (Windows)' $(if (-not $cLib.Size) {'NV'} elseif ($freePct -le 5) {'Bad'} elseif ($freePct -le 10) {'Warn'} else {'OK'}) ('{0:N0} % libre sur {1}' -f $freePct, $env:SystemDrive)
-        Ligne-Etat 'Pilotes' $(if (-not $pnp.Count) {'NV'} elseif (@($pbs).Count) {'Warn'} else {'OK'}) $(if (@($pbs).Count) {"$(@($pbs).Count) en erreur"} else {'Aucun problème'})
+        Ligne-Etat 'Pilotes' $(if (-not $pnp.Count) {'NV'} elseif (@($pbs).Count) {'Warn'} else {'OK'}) $(if (@($pbs).Count) {"$(@($pbs).Count) à installer ou à réparer"} else {'Aucun problème'})
         Ligne-Etat 'Plantages (30 jours)' $(if ($crashs.Count -ge 3) {'Warn'} elseif ($crashs.Count) {'Info'} elseif (-not $journalLu) {'NV'} else {'OK'}) "$($crashs.Count) relevé(s)"
         Ligne-Etat 'Mises à jour Windows' $(if (-not $derniereMaj) {'Info'} elseif ($derniereMaj.InstalledOn -ge (Get-Date).AddDays(-60)) {'OK'} else {'Warn'}) $(if ($derniereMaj) {'Dernière le ' + $derniereMaj.InstalledOn.ToString('dd/MM/yyyy')} else {'Date inconnue'})
         Ligne-Etat 'Wi-Fi / réseau' $(if ($internet) {'OK'} else {'Info'}) $(if ($internet) {'Connecté à internet'} elseif ($conf) {'Box trouvée, mais pas d''internet'} else {'Pas de connexion détectée'})
@@ -600,14 +801,16 @@ function Scan-Tout {
         $pBat = if ($design -and $plein) { [math]::Min(100, $plein / $design * 100) } else { $null }
         $checks += Ligne-Etat 'Batterie' $(if ($null -eq $pBat) {'Info'} elseif ($pBat -lt 60) {'Warn'} else {'OK'}) $(if ($null -eq $pBat) {'Usure non transmise par ce PC'} elseif ($pBat -lt 60) {'Usée, voir la page Batterie'} else {'État correct'})
     }
-    TabB $P_Check 'Contrôles automatiques' $checks
+    TabB $P_Check 'Contrôles automatiques' (Avec-Explication $checks)
 
     # ---------------- Vue d'ensemble
+    if ($astuces.Count) { TabB $P_Accueil '💡 Réglages à améliorer (rien de cassé)' $astuces }
     KVB $P_Accueil 'Ce PC' ([ordered]@{
         'Nom'           = $env:COMPUTERNAME
         'Marque / modèle' = "$($cs.Manufacturer) $($cs.Model)"
         'Type'          = $(if ($portable) { 'PC portable' } else { 'PC fixe' })
         'Windows'       = "$($os.Caption) - $activ"
+        'Autre système' = $(if ($linux.Count) { "Linux, sur $(Taille ($linux | Measure-Object Taille -Sum).Sum) (double démarrage)" } else { 'Aucun trouvé' })
         'Allumé depuis' = '{0} j {1} h {2} min' -f $uptime.Days, $uptime.Hours, $uptime.Minutes
     })
     KVB $P_Accueil 'Composants' ([ordered]@{
@@ -876,6 +1079,8 @@ function Lire-Capteurs([switch]$Update) {
             }
         }
     }
+    # Certains composants donnent aussi leurs limites (55 °C, 85 °C) : ce ne sont pas des températures
+    $l = [System.Collections.ArrayList]@($l | Where-Object { [string]$_.S.SensorType -ne 'Temperature' -or $_.S.Name -notmatch 'Limit|Resolution|Warning|Critical' })
     $script:Capt = $l
     , $l
 }
@@ -950,7 +1155,7 @@ function Installer-Composants {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Diagnostic PC 10.1" Width="1250" Height="800" MinWidth="950" MinHeight="600"
+        Title="Diagnostic PC 10.2" Width="1250" Height="800" MinWidth="950" MinHeight="600"
         Background="{DynamicResource fond}" WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
   <Window.Resources>
     <Style TargetType="ListBoxItem">
@@ -1175,7 +1380,7 @@ function Rendu-Table($parent, $rows) {
     $cols = @($rows[0].PSObject.Properties.Name)
     $g = New-Object Windows.Controls.Grid
     # Attention : PowerShell ne distingue pas $c et $C (les couleurs). Ne jamais nommer une variable $c ici.
-    foreach ($nomCol in $cols) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = '*'; $g.ColumnDefinitions.Add($cd) }
+    foreach ($nomCol in $cols) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $(if ($nomCol -in 'C''est quoi ?', 'Que faire ?') { '1.8*' } else { '*' }); $g.ColumnDefinitions.Add($cd) }
     $g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
     for ($j = 0; $j -lt $cols.Count; $j++) {
         $h = TB $cols[$j] 12.5 $C.doux $true; $h.Margin = '0,0,12,6'
@@ -1357,6 +1562,7 @@ function Aide-HWiNFO($parent) {
 function Actions-Pilotes {
     trap { Add-Content $FichierLog "$(Get-Date) Pilotes : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
     $sp = Carte '🔧 Réparer les pilotes'
+    [void]$sp.Children.Add((Bouton '🔎  Chercher les pilotes de mon modèle' { Ouvrir-Lien 'pilotes' } 'Prim'))
     [void]$sp.Children.Add((TB 'Les pilotes viennent de Windows Update et des fabricants (Intel, AMD, Realtek…). L''appli n''utilise que ces sources officielles.' 13 $C.doux))
     [void]$sp.Children.Add((Bouton '🔍  Ouvrir Windows Update (pilotes optionnels)' {
         try { Start-Process 'ms-settings:windowsupdate-optionalupdates' } catch { }
@@ -1376,6 +1582,34 @@ function Actions-Pilotes {
     [void]$sp.Children.Add((TB 'Pour un périphérique en erreur : dans le Gestionnaire de périphériques, clic droit dessus > « Mettre à jour le pilote » > « Rechercher automatiquement ». Si ça ne suffit pas : « Désinstaller le périphérique », puis redémarrer le PC, Windows le réinstalle tout seul.' 12.5 $C.doux))
 }
 
+# Un problème = une fiche : c'est quoi, que faire, et un bouton qui mène au bon endroit
+function Modele-Pilotes {
+    $pc = (@($script:Pages[$P_Mb] | Where-Object { $_.Titre -eq 'Ordinateur' })[0]).Data; $cm = (@($script:Pages[$P_Mb] | Where-Object { $_.Titre -eq 'Carte mère' })[0]).Data
+    $x = if ($script:Portable) { "$($pc.Fabricant) $($pc.'Modèle')" } else { "$($cm.Fabricant) $($cm.'Modèle')" }
+    ($x -replace '(?i)\b(COMPUTER INC\.?|Co\., Ltd\.?|Inc\.?|Corporation)', '' -replace '\s+', ' ').Trim()
+}
+function Ouvrir-Lien($quoi) {
+    try {
+        if ($quoi -eq 'pilotes') { Start-Process 'explorer.exe' "`"https://www.google.com/search?q=$([uri]::EscapeDataString("$(Modele-Pilotes) drivers support"))`"" }
+        else { Start-Process $quoi }
+    } catch { Statut 'Impossible d''ouvrir cette page sur ce PC.' }
+}
+function Fiche-Probleme($a) {
+    $fiche = Fiche-Conseil $a.Msg
+    $b = New-Object Windows.Controls.Border; $b.CornerRadius = 10; $b.Padding = '16,14'; $b.Margin = '0,0,0,10'; $b.Background = $(if ($a.Niveau -eq 'rouge') { $C.frouge } else { $C.forange })
+    $pile = New-Object Windows.Controls.StackPanel
+    [void]$pile.Children.Add((TB "$(if ($a.Niveau -eq 'rouge') { '⛔' } else { '⚠' })  $($a.Msg)" 15 $C.txt $true))
+    foreach ($duo in @('C''est quoi ?', $fiche.Quoi), @('Que faire ?', $fiche.Texte)) {
+        if (-not $duo[1]) { continue }
+        $h = TB $duo[0] 12.5 $C.doux $true; $h.Margin = '0,10,0,2'; [void]$pile.Children.Add($h)
+        [void]$pile.Children.Add((TB $duo[1] 13.5 $C.txt))
+    }
+    $ligne = New-Object Windows.Controls.WrapPanel
+    if ($fiche.Bouton) { $x = Bouton $fiche.Bouton { Ouvrir-Lien $this.Tag } 'Prim'; $x.Tag = $fiche.Ouvre; [void]$ligne.Children.Add($x) }
+    if ($fiche.Page) { $x = Bouton 'Voir le détail  →' { $Menu.SelectedItem = $this.Tag }; $x.Tag = (Get-Variable $fiche.Page -ValueOnly); [void]$ligne.Children.Add($x) }
+    if ($ligne.Children.Count) { [void]$pile.Children.Add($ligne) }
+    $b.Child = $pile; $b
+}
 function Page-Checklist {
     trap { Add-Content $FichierLog "$(Get-Date) Checklist : $($_.InvocationInfo.PositionMessage) $($_.Exception.Message)"; continue }
     $rows = New-Object System.Collections.ArrayList
@@ -1394,7 +1628,7 @@ function Page-Checklist {
     }
     [void]$rows.Add((Ligne-Etat 'Charge CPU' 'Info' ('{0:N0} %' -f (Charge-Cpu))))
     $sp = Carte '✅ En direct (se met à jour toutes les 6 secondes)'
-    Rendu-Table $sp $rows
+    Rendu-Table $sp (Avec-Explication $rows)
 }
 
 # =====================================================================
@@ -1402,7 +1636,7 @@ function Page-Checklist {
 # =====================================================================
 # Fonctions sans interface, copiées dans l'arrière-plan. « Statut » y est remplacé par une boîte aux lettres.
 $FonctionsFond = 'Taille', 'OK', 'Warn', 'Bad', 'Pct', 'PctBon', 'Txt', 'KVB', 'TabB', 'TxtB', 'Alerte', 'Ligne-Etat', 'Grouper-Plantages',
-    'Comparer-Mesures', 'Suivre-Evolution', 'Nommer-Disque', 'Antivirus-Actif', 'Scan-Tout', 'Empreinte-Dll', 'Trouver-LibLHM', 'PawnIO-Installe', 'Installer-PawnIO', 'Installer-ModuleCapteurs', 'Installer-Composants', 'Mesurer-Ping', 'Ligne-Ping', 'Mesurer-Connexion', 'Mesurer-Disque', 'Juger-Disque'
+    'Comparer-Mesures', 'Suivre-Evolution', 'Nommer-Disque', 'Antivirus-Actif', 'Decrire-Peripherique', 'Texte-Code', 'Solution-Pilote', 'Vitesse-Annoncee', 'Lire-Frequences', 'Autres-Systemes', 'Expliquer-Source', 'Expliquer-Controle', 'Avec-Explication', 'Scan-Tout', 'Empreinte-Dll', 'Trouver-LibLHM', 'PawnIO-Installe', 'Installer-PawnIO', 'Installer-ModuleCapteurs', 'Installer-Composants', 'Mesurer-Ping', 'Ligne-Ping', 'Mesurer-Connexion', 'Mesurer-Disque', 'Juger-Disque'
 $script:Fond = $null
 function Demarrer-Fond([string]$commande, [scriptblock]$fin) {
     if ($script:Fond) { return $false }
@@ -1444,7 +1678,7 @@ function Passer-Analyse {
     $p = $f.Partage; $pages = [ordered]@{}
     foreach ($nom in $NomsPages) { $pages[$nom] = New-Object System.Collections.ArrayList; if ($p.Pages.$nom) { $pages[$nom].AddRange(@($p.Pages.$nom)) } }
     $al = New-Object System.Collections.ArrayList; if ($p.Alertes) { $al.AddRange(@($p.Alertes)) }
-    Finir-Analyse @{ Pages = $pages; Alertes = $al; Portable = [bool]$p.Portable; InfoPC = "$($p.InfoPC)" }
+    Finir-Analyse @{ Pages = $pages; Alertes = $al; Portable = [bool]$p.Portable; InfoPC = "$($p.InfoPC)"; IdPC = $p.IdPC }
 }
 $timerFond = New-Object System.Windows.Threading.DispatcherTimer
 $timerFond.Interval = [TimeSpan]::FromMilliseconds(120)
@@ -1458,7 +1692,26 @@ function Bloc-Outils($titre, $rows) {
     # Garde un seul résultat par test ; il apparaît aussi dans le rapport
     $liste = $script:Pages[$P_Outils]
     foreach ($vieux in @($liste | Where-Object { $_.Titre -eq $titre })) { $liste.Remove($vieux) }
-    TabB $P_Outils $titre $rows
+    TabB $P_Outils $titre (@($rows) + (Ligne-Etat 'Test fait le' 'Info' (Get-Date -Format 'dd/MM/yyyy HH:mm')))
+    Garder-Tests
+}
+# Les résultats restent sur la clé 7 jours, un fichier par PC : relancer l'analyse ou l'appli ne les efface plus
+$AlertesTests = 'Refroidissement*', 'Carte graphique * chaude*', 'Disque lent*'
+function Garder-Tests {
+    if (-not $script:IdPC) { return }
+    $al = @($script:Alertes | Where-Object { $msg = $_.Msg; @($AlertesTests | Where-Object { $msg -like $_ }).Count } | ForEach-Object { @{ Niveau = $_.Niveau; Msg = $_.Msg } })
+    $blocs = @($script:Pages[$P_Outils] | ForEach-Object { @{ Titre = $_.Titre; Lignes = @($_.Data | ForEach-Object { @{ C = $_.'Contrôle'; R = $_.'Résultat' } }) } })
+    try { [IO.File]::WriteAllText((Join-Path $DossRap "tests-$($script:IdPC).json"), (@{ Date = (Get-Date -Format 'yyyy-MM-dd'); Blocs = $blocs; Alertes = $al } | ConvertTo-Json -Depth 6)) } catch { }
+}
+function Reprendre-Tests {
+    $f = Join-Path $DossRap "tests-$($script:IdPC).json"
+    if (-not $script:IdPC -or $script:Pages[$P_Outils].Count -or -not (Test-Path $f)) { return }
+    try {
+        $j = [IO.File]::ReadAllText($f) | ConvertFrom-Json
+        if ([datetime]$j.Date -lt (Get-Date).Date.AddDays(-7)) { return }
+        foreach ($b in $j.Blocs) { TabB $P_Outils $b.Titre @($b.Lignes | ForEach-Object { [pscustomobject]@{ 'Contrôle' = $_.C; 'Résultat' = $_.R } }) }
+        foreach ($a in $j.Alertes) { Alerte $a.Niveau $a.Msg }
+    } catch { Add-Content $FichierLog "$(Get-Date) Tests gardés : $($_.Exception.Message)" }
 }
 function Juger-Refroidissement($max, $arret) {
     if ($arret) { return Ligne-Etat 'Verdict' 'Bad' 'Trop chaud : test arrêté par sécurité' }
@@ -1506,6 +1759,7 @@ function Arreter-Stress([switch]$Annule) {
     if ($nul) { return }
     if ($st.Trop) { Alerte 'rouge' ('Refroidissement insuffisant : {0:N0} °C en plein effort.' -f $st.Max) }
     elseif ($st.Max -ge 90) { Alerte 'orange' ('Refroidissement un peu juste : {0:N0} °C en plein effort.' -f $st.Max) }
+    Garder-Tests
 }
 function Suivre-Stress {
     if (-not $script:Stress) { return }
@@ -1623,6 +1877,7 @@ function Finir-Disque($m) {
     Bloc-Outils 'Résultat du test du disque' (Juger-Disque $m)
     Retirer-Alerte 'Disque lent*'
     if ($m -and -not $m.Erreur -and $m.Lecture -lt 60) { Alerte 'orange' ('Disque lent : {0:N0} Mo/s en lecture.' -f $m.Lecture) }
+    Garder-Tests
     Statut 'Test du disque terminé.'
 }
 function Retirer-Alerte($motif) { foreach ($vieux in @($script:Alertes | Where-Object { $_.Msg -like $motif })) { $script:Alertes.Remove($vieux) } }
@@ -1732,6 +1987,7 @@ function Texte-Resume {
     $lignes = @("Diagnostic PC du $(Get-Date -Format 'dd/MM/yyyy') : $($ver.Titre) ($($ver.Detail))", "PC : $($script:InfoPC)")
     foreach ($k in $comp.Keys) { $lignes += "$k : $($comp[$k])" }
     foreach ($a in Alertes-Toutes) { $lignes += "- $($a.Msg)" }
+    foreach ($b in @($script:Pages[$P_Accueil] | Where-Object { $_.Titre -like '💡*' })) { foreach ($x in $b.Data) { $lignes += "- $($x.'Réglage')" } }
     $lignes = $lignes | ForEach-Object { T $_ }
     $ancien = $script:Masquer; $script:Masquer = $true
     $txt = Masquer-Noms ($lignes -join "`r`n")
@@ -1762,7 +2018,7 @@ function Afficher-Page($nom) {
         $td = TB $ver.Detail 13.5 $C.doux; $td.Margin = '0,2,0,12'; [void]$sp.Children.Add($td)
         if (-not $EstAdmin) { [void]$sp.Children.Add((Bandeau 'orange' '⚠ Lancé sans droits administrateur : certaines infos manquent.')) }
         foreach ($a in (Alertes-Toutes | Sort-Object { if ($_.Niveau -eq 'rouge') { 0 } else { 1 } })) {
-            [void]$sp.Children.Add((Bandeau $a.Niveau "$(if ($a.Niveau -eq 'rouge') { '⛔' } else { '⚠' })  $($a.Msg)" (Conseil $a.Msg)))
+            [void]$sp.Children.Add((Fiche-Probleme $a))
         }
     }
     if ($nom -eq $P_Live) { Page-Live }
@@ -1974,7 +2230,7 @@ function Exporter-Html([switch]$Partage) {
     Statut 'Création du rapport…'
     $h = New-Object System.Text.StringBuilder
     $toutes = @(Alertes-Toutes)
-    $al = if ($toutes.Count) { ($toutes | ForEach-Object { "<div class=""alerte $($_.Niveau)"">$(E $_.Msg)$(if (Conseil $_.Msg) { "<br><small>👉 $(E (Conseil $_.Msg))</small>" })</div>" }) -join '' } else { "<div class=""alerte $((Verdict).Niveau)"">$(E (Verdict).Detail)</div>" }
+    $al = if ($toutes.Count) { ($toutes | ForEach-Object { "<div class=""alerte $($_.Niveau)"">$(E $_.Msg)$($fi = Fiche-Conseil $_.Msg; if ($fi) { "<br><small><b>$(E 'C''est quoi ?')</b> $(E $fi.Quoi)<br><b>$(E 'Que faire ?')</b> $(E $fi.Texte)</small>" })</div>" }) -join '' } else { "<div class=""alerte $((Verdict).Niveau)"">$(E (Verdict).Detail)</div>" }
     [void]$h.Append("<section><h2>📋 $(E "Bilan : $((Verdict).Titre)")</h2>$al</section>")
     foreach ($nom in $NomsPages) {
         $blocs = $script:Pages[$nom]
@@ -2045,7 +2301,7 @@ function Lancer-Analyse {
     $bar = Barre 0 $C.prim 420; $bar.IsIndeterminate = $true; $bar.HorizontalAlignment = 'Left'; $bar.Margin = '0,14,0,10'; [void]$sp.Children.Add($bar)
     $script:TxtEtape = TB 'Démarrage…' 13.5 $C.doux; [void]$sp.Children.Add($script:TxtEtape)
     $script:BtnPasser = Bouton 'Passer : une étape est bloquée' { Passer-Analyse }; $script:BtnPasser.Visibility = 'Collapsed'; [void]$sp.Children.Add($script:BtnPasser)
-    [void](Demarrer-Fond '$null = Scan-Tout; @{ Pages = $script:Pages; Alertes = $script:Alertes; Portable = $script:Portable; InfoPC = $script:InfoPC }' { param($res) Finir-Analyse $res })
+    [void](Demarrer-Fond '$null = Scan-Tout; @{ Pages = $script:Pages; Alertes = $script:Alertes; Portable = $script:Portable; InfoPC = $script:InfoPC; IdPC = $script:IdPC }' { param($res) Finir-Analyse $res })
 }
 function Finir-Analyse($res) {
     $script:TxtEtape = $null; $script:BtnPasser = $null
@@ -2054,7 +2310,9 @@ function Finir-Analyse($res) {
     if ($res) {
         $script:Pages = $res.Pages; $script:Alertes = $res.Alertes
         $script:Portable = $res.Portable; $script:InfoPC = $res.InfoPC
+        if ($res.IdPC) { $script:IdPC = $res.IdPC }
     }
+    Reprendre-Tests
     # Ventilateurs lus par le BIOS (HP / Dell)
     $script:FansWmi = @{}; Lire-FansWmi; $script:PollWmi = $script:FansWmi.Count -gt 0
     $script:HWiNFOVu = (Lire-FansHWiNFO) -gt 0
