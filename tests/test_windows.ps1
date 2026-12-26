@@ -244,7 +244,7 @@ Verifier 'verdict disque' ((Juger-Disque @{ Lecture = 40; Ecriture = 30; Petits 
 $script:tg = 60.0; $script:chg = 99.0
 function Temp-Gpu { $script:tg }
 function Charge-Gpu { $script:chg }
-function Verdict-Gpu { @($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*graphique' })[0].Data[-1].'Résultat' }
+function Verdict-Gpu { @($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*graphique' })[0].Data[-2].'Résultat' }
 Demarrer-TestGpu 2; $script:TestGpu.Fin = [DateTime]::UtcNow.AddSeconds(2)
 Verifier 'fichier pour la page GPU' ([IO.File]::ReadAllText((Join-Path $DossRap 'gpu-etat.js')) -match '^recevoir\(\{.*"fini":false.*\}\);$')
 Start-Sleep -Milliseconds 1300; $script:tg = 72.0; Suivre-TestGpu; Start-Sleep 1; Suivre-TestGpu
