@@ -15,6 +15,15 @@ Copy-Item (Join-Path $PSScriptRoot '..\langues'), (Join-Path $PSScriptRoot '..\o
 if ($env:DIAG_CAPTURES) { New-Item -ItemType Directory (Join-Path $tmp 'Rapports') | Out-Null; [IO.File]::WriteAllText((Join-Path $tmp 'Rapports\reglages.json'), '{"Theme":"sombre","Couleur":"noir","Langue":"fr"}') }   # images en francais
 . $copie
 $ErrorActionPreference = 'SilentlyContinue'   # comme dans l'appli : une info absente n'arrete rien
+function Capturer($nom) {
+    if (-not $env:DIAG_CAPTURES) { return }
+    $racineUI = $win.FindName('Racine'); $taille = New-Object Windows.Size 1250, 860
+    foreach ($i in 1, 2) { $racineUI.Measure($taille); $racineUI.Arrange((New-Object Windows.Rect $taille)); $racineUI.UpdateLayout(); $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::ApplicationIdle) }
+    $img = New-Object Windows.Media.Imaging.RenderTargetBitmap 2500, 1720, 192, 192, ([Windows.Media.PixelFormats]::Pbgra32)
+    $img.Render($racineUI)
+    $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($img))
+    $flux = [IO.File]::Create((Join-Path $env:DIAG_CAPTURES "$nom.png")); $enc.Save($flux); $flux.Close()
+}
 $script:Langue = 'fr'; Charger-Langue
 $script:DemandeFaite = $true
 function Attendre([int]$secondes = 120) {
@@ -305,15 +314,6 @@ $script:Canvas = $null; $script:Hist.Clear()
 # ---- Resume et themes
 $res = Texte-Resume
 Verifier 'resume sans nom du PC' ($res -match 'Processeur' -and $res.IndexOf($env:COMPUTERNAME, [StringComparison]::OrdinalIgnoreCase) -lt 0)
-function Capturer($nom) {
-    if (-not $env:DIAG_CAPTURES) { return }
-    $racineUI = $win.FindName('Racine'); $taille = New-Object Windows.Size 1250, 860
-    foreach ($i in 1, 2) { $racineUI.Measure($taille); $racineUI.Arrange((New-Object Windows.Rect $taille)); $racineUI.UpdateLayout(); $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::ApplicationIdle) }
-    $img = New-Object Windows.Media.Imaging.RenderTargetBitmap 2500, 1720, 192, 192, ([Windows.Media.PixelFormats]::Pbgra32)
-    $img.Render($racineUI)
-    $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($img))
-    $flux = [IO.File]::Create((Join-Path $env:DIAG_CAPTURES "$nom.png")); $enc.Save($flux); $flux.Close()
-}
 foreach ($th in 'sombre', 'clair') {
     $Menu.SelectedItem = $P_Outils
     Changer-Reglage 'Theme' $th; Changer-Reglage 'Couleur' $(if ($th -eq 'clair') { 'violet' } else { 'noir' })
