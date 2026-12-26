@@ -22,6 +22,8 @@ Ton PC chauffe, rame ou plante ? Lance l'appli : elle te dit **ce qui ne va pas*
 | <img src="images/windows-ventilos.png" alt="Page Ventilos et températures, avec la courbe en direct"> | <img src="images/windows-checklist.png" alt="Page Checklist, chaque contrôle avec son résultat"> |
 | **Les tests** : processeur, carte graphique, disque, connexion | **La version Linux** |
 | <img src="images/windows-outils.png" alt="Page Outils et réglages, avec les tests"> | <img src="images/linux.png" alt="Version Linux, page En direct"> |
+| **Les pilotes** : quelle pièce, quel problème, que faire | **La checklist Linux** : les problèmes d'abord |
+| <img src="images/windows-pilotes.png" alt="Page Périphériques, pilotes à réparer et solutions"> | <img src="images/linux-checklist.png" alt="Checklist Linux, les problèmes en premier"> |
 
 *Vraies captures de l'appli, avec un PC d'exemple.*
 
