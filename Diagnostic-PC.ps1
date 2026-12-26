@@ -39,7 +39,7 @@ function Charger-Langue {
     try {
         $j = [IO.File]::ReadAllText((Join-Path $Racine 'langues\en.json')) | ConvertFrom-Json
         $script:Textes = New-Object 'System.Collections.Generic.Dictionary[string,string]'
-        foreach ($x in $j.textes.PSObject.Properties) { $script:Textes[$x.Name] = $x.Value }
+        foreach ($x in $j.textes) { $script:Textes[$x[0]] = $x[1] }
         $script:Motifs = @(foreach ($m in $j.motifs) { , @((New-Object regex $m[0]), $m[1]) })
         $script:UnMotif = New-Object regex (($j.motifs | ForEach-Object { "(?:$($_[0]))" }) -join '|')
     } catch { $script:Langue = 'fr'; $script:Textes = $null }   # fichier absent : l'appli reste en français

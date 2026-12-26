@@ -42,7 +42,9 @@ L'APPLI  (menu a gauche)
                      + quoi faire, et l'evolution depuis la
                      derniere analyse
   Outils et reglages  test de refroidissement (arret a 95 C),
-                     test de connexion, theme et couleur
+                     test de la carte graphique (arret a 88 C),
+                     vitesse du disque, connexion, theme,
+                     francais ou anglais
   Reparer les pilotes  appareils sans pilote + installation
                      des pilotes recommandes (outil officiel
                      Ubuntu "ubuntu-drivers")

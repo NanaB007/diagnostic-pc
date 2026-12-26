@@ -30,6 +30,51 @@ class Fonctions(unittest.TestCase):
             self.assertNotIn(prive, r)
         self.assertIn("compteur 12", r)
 
+    def test_anglais(self):
+        T = d.Traducteur("en")
+        self.assertEqual(T("À surveiller"), "Keep an eye on it")
+        self.assertEqual(T("⚠ 12,5 Go"), "⚠ 12,5 GB")
+        self.assertEqual(T("Très bon (54 °C au maximum)"), "Very good (54 °C at most)")
+        self.assertEqual(T("mot inconnu"), "mot inconnu")
+        self.assertEqual(d.Traducteur("fr")("À surveiller"), "À surveiller")
+        manquants = [c for c in d.CONSEILS.values() if T(c) == c]
+        self.assertEqual(manquants, [])
+
+    def test_disque(self):
+        with tempfile.TemporaryDirectory(dir=os.path.expanduser("~")) as t:
+            m = d.mesurer_disque(t, mo=32, petits=0.3)
+            self.assertEqual(os.listdir(t), [])
+        self.assertTrue(all(m[k] > 0 for k in ("lecture", "ecriture", "petits")), m)
+        self.assertEqual(d.juger_disque(40)["etat"], "warn")
+
+    def _gpu(self, temps, charge=99, page=True, duree=1):
+        anciens = d.lire_live, d.charge_gpu
+        suite, dernier = iter(temps), [None]
+
+        def faux():
+            dernier[0] = next(suite, dernier[0])
+            return {"gpu_temp": dernier[0]}
+        d.lire_live, d.charge_gpu = faux, lambda: charge
+        try:
+            r = d.lancer_test_gpu(duree, 0.1, 0.5)
+            for _ in range(60):
+                if not d.TEST_GPU["en_cours"]:
+                    break
+                if page:
+                    d.etat_gpu(False, "fr")
+                time.sleep(0.05)
+            return r, dict(d.TEST_GPU)
+        finally:
+            d.lire_live, d.charge_gpu = anciens
+            d.TEST_GPU["resultat"] = None
+
+    def test_carte_graphique(self):
+        self.assertFalse(self._gpu([None])[0]["ok"])
+        self.assertEqual(self._gpu([50, 70])[1]["resultat"]["etat"], "ok")
+        self.assertIn("non valable", self._gpu([50, 51], charge=3)[1]["resultat"]["detail"])
+        self.assertEqual(self._gpu([50, 90], duree=30)[1]["resultat"]["etat"], "bad")
+        self.assertIn("pas ouverte", self._gpu([50], page=False)[1]["message"])
+
     def test_courbe_accepte_n_importe_quoi(self):
         self.assertEqual(d.svg_courbe(["x", None, 3]), "")
         self.assertIn("<svg", d.svg_courbe([{"cpu_temp": 40, "fan": "x"}, {"cpu_temp": 50, "fan": None}]))

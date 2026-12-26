@@ -28,8 +28,12 @@ Menu a gauche :
 - Outils & reglages :
   * Test de refroidissement (1 minute) : processeur a fond, le test
     s'arrete tout seul a 95 C
+  * Test de la carte graphique (1 minute) : dans le navigateur, garde
+    la page visible ; il s'arrete tout seul a 88 C
+  * Test des disques : vitesse du disque de Windows (fichier de 512 Mo
+    efface a la fin)
   * Test de connexion : PC > box > internet
-  * Apparence : theme sombre, clair ou comme le PC ; couleur des boutons
+  * Apparence et langue : theme, couleur des boutons, francais ou anglais
 - Vue d'ensemble : un bilan (Bon etat / A surveiller / Probleme) avec
   "Que faire" pour chaque point, et l'evolution depuis la derniere fois
 

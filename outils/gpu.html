@@ -38,16 +38,16 @@ const TX = {
 };
 let L = TX.fr, etat = null, recu = 0, arret = '', charge = 1;
 const $ = id => document.getElementById(id), web = location.protocol.startsWith('http'), debut = Date.now();
-const cle = new URLSearchParams(location.search).get('k') || '';
+const args = new URLSearchParams(location.search), cle = args.get('k') || '', langueWeb = args.get('langue') || 'fr';
 
 // Nouvelles de l'appli : par le serveur local (Linux) ou par un petit fichier (Windows)
 window.recevoir = e => {
   if (Date.now() - e.heure > 6000) return;          // vieux fichier d'un test précédent
-  etat = e; recu = Date.now(); L = TX[e.langue] || TX.fr; document.documentElement.lang = e.langue; afficher();
+  etat = e; recu = Math.max(recu, e.heure); L = TX[e.langue] || TX.fr; document.documentElement.lang = e.langue; afficher();
 };
 function demander() {
   if (arret) return;
-  if (web) fetch('/api/gpu/etat?k=' + encodeURIComponent(cle) + '&cache=' + (document.hidden ? 1 : 0)).then(r => r.json()).then(recevoir).catch(() => {});
+  if (web) fetch('/api/gpu/etat?k=' + encodeURIComponent(cle) + '&langue=' + langueWeb + '&cache=' + (document.hidden || arret ? 1 : 0)).then(r => r.json()).then(recevoir).catch(() => {});
   else { const s = document.createElement('script'); s.src = '../Rapports/gpu-etat.js?' + Date.now(); s.onload = s.onerror = () => s.remove(); document.head.append(s); }
   if (etat && etat.fini) finir('fini');
   else if (Date.now() - (recu || debut) > 6000 || Date.now() - debut > 100000) finir('perdu');

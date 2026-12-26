@@ -1,0 +1,44 @@
+==============================================
+   PC DIAGNOSTIC - USB STICK
+==============================================
+
+WINDOWS 10 / 11
+---------------
+1. Extract the ZIP to a USB stick or a folder.
+2. Double-click LANCER-DIAGNOSTIC.bat
+3. Click "Yes" when Windows asks for administrator rights.
+4. The app opens and scans the PC (20 to 40 seconds).
+
+LINUX (Ubuntu, Wubuntu, Mint, Debian)
+-------------------------------------
+1. Open a terminal, type  bash  and a space, then drag
+   linux/LANCER-DIAGNOSTIC.sh  into it and press Enter.
+2. Type your password. It does not show: this is normal.
+3. The app opens in your browser. Keep the terminal open.
+
+LANGUAGE
+--------
+The app follows the language of your system. To change it:
+Tools & settings > Appearance and language.
+
+MAIN PAGES
+----------
+- Overview / Checklist : a clear summary, with what to do for each
+  problem, and what changed since the last scan.
+- Fans & temperatures : live values. On Windows, the app offers to
+  install two free components (LibreHardwareMonitor and PawnIO).
+- Tools & settings :
+  * Cooling test (1 minute, stops by itself at 95 C)
+  * Graphics card test (1 minute, stops by itself at 88 C).
+    It opens in your browser: keep that page visible.
+  * Disk test (512 MB temporary file, deleted at the end)
+  * Connection test (PC > router > internet)
+
+SHARING A REPORT
+----------------
+When you export, the app asks if you are going to share the report.
+If so, it hides the PC name and network addresses, plus serial
+numbers on Windows. Read it once more before sending it.
+
+If something goes wrong: see Rapports\erreurs.log on Windows, or
+linux/Rapports/erreurs-linux.log on Linux.

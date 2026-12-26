@@ -9,6 +9,7 @@ Lance-le avec LANCER-DIAGNOSTIC.sh (droits administrateur = plus d'informations)
 import glob
 import hashlib
 import json
+import mmap
 import os
 import re
 import secrets
@@ -25,9 +26,10 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "2.0"
+VERSION = "3.0"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
+RACINE = os.path.dirname(BASE)
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 TOKEN = secrets.token_urlsafe(24)
 PORT = 0
@@ -97,6 +99,52 @@ def log_erreur(ou):
                                        traceback.format_exc()))
     except Exception:
         pass
+
+
+# --------------------------------------------------------------------------
+# Langue : le français est la langue du code, langues/en.json traduit à l'affichage
+# --------------------------------------------------------------------------
+F_LANGUE = os.path.join(RACINE, "langues", "en.json")
+UNITES = (("To", "TB"), ("Go", "GB"), ("Mo", "MB"), ("Ko", "KB"))
+
+
+class Traducteur:
+    """Phrases fixes, puis motifs (phrases avec un nombre ou un nom). Même règle que T() sous Windows et en JavaScript."""
+
+    def __init__(self, langue):
+        self.textes, self.motifs, self.memo = {}, [], {}
+        if langue == "en":
+            try:
+                with open(F_LANGUE, encoding="utf-8") as f:
+                    j = json.load(f)
+                self.textes = dict(map(tuple, j["textes"]))
+                self.motifs = [(re.compile(a), b) for a, b in j["motifs"]]
+            except (OSError, ValueError):
+                pass   # fichier absent : l'appli reste en français
+
+    def __call__(self, s):
+        s = str(s)
+        if not self.textes or not s:
+            return s
+        if s not in self.memo:
+            self.memo[s] = self._traduire(s)
+        return self.memo[s]
+
+    def _traduire(self, s):
+        res = self.textes.get(s)
+        if res is None:
+            m = re.match(r"^([^\w«(\[]+)([\s\S]+)$", s)
+            if m:   # symbole ou émoji devant
+                return m.group(1) + self(m.group(2))
+            res = s
+            for motif, modele in self.motifs:
+                m = motif.search(s)
+                if m:
+                    res = re.sub(r"\{(\d)\}", lambda n: self(m.group(int(n.group(1))) or ""), modele)
+                    break
+        for fr, en in UNITES:
+            res = re.sub(r"(?<=\d) %s\b" % fr, " " + en, res)
+        return re.sub(r"(?<=\d) tr/min", " rpm", res)
 
 
 def rendre_a_l_utilisateur(chemin):
@@ -768,6 +816,10 @@ CONSEILS = {
     "Services du système": "Redémarre le PC. Si l'échec revient, cherche le nom du service sur internet.",
     "Mises à jour": "Ouvre « Mise à jour des logiciels » et installe tout.",
     "Pare-feu": "Pour l'activer, tape dans un terminal : sudo ufw enable",
+    "Test de la carte graphique": "Ventile mieux le boîtier et enlève la poussière de la carte graphique. "
+                                  "Vérifie que ses ventilateurs tournent.",
+    "Test du disque": "Ferme les logiciels qui utilisent le disque et recommence. S'il reste lent, sauvegarde tes "
+                      "fichiers et envisage un SSD.",
     "Test de refroidissement": "Enlève la poussière. Si rien ne change, la pâte thermique est peut-être à refaire.",
 }
 
@@ -863,6 +915,10 @@ def controles():
     fr = TEST_FROID["resultat"]
     if fr:
         add("Test de refroidissement", fr["etat"], fr["detail"])
+    if TEST_GPU["resultat"]:
+        add("Test de la carte graphique", TEST_GPU["resultat"]["etat"], TEST_GPU["resultat"]["detail"])
+    if TEST_DISQUE["resultat"] and TEST_DISQUE["resultat"]["etat"] != "info":
+        add("Test du disque", TEST_DISQUE["resultat"]["etat"], TEST_DISQUE["resultat"]["detail"])
     if not IS_ROOT:
         add("Droits administrateur", "info", "Lancé sans mot de passe : certaines vérifications manquent")
     return items
@@ -893,7 +949,7 @@ def lancer_test_froid(duree=60, pas=1.0):
     if t0 is None:
         return {"ok": False, "message": "La température du processeur n'est pas lue sur ce PC : test impossible."}
     with VERROU:
-        if TEST_FROID["en_cours"]:
+        if TEST_FROID["en_cours"] or TEST_GPU["en_cours"]:
             return {"ok": False, "message": "Le test est déjà en cours."}
         TEST_FROID.update(en_cours=True, reste=duree, temp=t0, depart=t0, max=t0, message="", resultat=None)
     _STOP_FROID.clear()
@@ -932,6 +988,180 @@ def lancer_test_froid(duree=60, pas=1.0):
 
     threading.Thread(target=tache, daemon=True).start()
     return {"ok": True, "message": "Test lancé."}
+
+
+# --------------------------------------------------------------------------
+# Test de la carte graphique : une page du navigateur la fait travailler, l'appli surveille la température
+# --------------------------------------------------------------------------
+TEST_GPU = {"en_cours": False, "reste": 0, "temp": None, "max": None, "message": "", "resultat": None}
+_GPU = {"vu": 0.0, "stop": False, "fini": True}
+F_GPU = os.path.join(RACINE, "outils", "gpu.html")
+TEMP_STOP_GPU = 88
+
+
+def charge_gpu():
+    """Utilisation de la carte la plus occupée, en % (None si le pilote ne la donne pas)."""
+    v = [to_int(rd(f)) for f in glob.glob("/sys/class/drm/card*/device/gpu_busy_percent")]
+    if have("nvidia-smi"):
+        v += [to_int(x) for x in run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                                     timeout=4).splitlines()]
+    v = [x for x in v if x is not None]
+    return max(v) if v else None
+
+
+def juger_gpu(maxi, arret, effort, duree):
+    if arret:
+        return {"etat": "bad", "detail": "Trop chaud, test arrêté par sécurité (%d °C au maximum)" % round(maxi)}
+    if effort is not None and effort < duree / 2:
+        return {"etat": "info", "detail": "Test non valable : la carte graphique n'a pas assez travaillé. "
+                                          "Garde la page du test visible et recommence."}
+    mot = "Chaud en plein effort" if maxi >= 83 else "Correct" if maxi >= 75 else "Très bon"
+    return {"etat": "warn" if maxi >= 83 else "ok", "detail": "%s (%d °C au maximum)" % (mot, round(maxi))}
+
+
+def lancer_test_gpu(duree=60, pas=1.0, attente=20):
+    t0 = lire_live()["gpu_temp"]
+    if t0 is None:
+        return {"ok": False, "message": "La température de la carte graphique n'est pas lue sur ce PC : test impossible."}
+    with VERROU:
+        if TEST_GPU["en_cours"] or TEST_FROID["en_cours"]:
+            return {"ok": False, "message": "Le test est déjà en cours."}
+        TEST_GPU.update(en_cours=True, reste=duree, temp=t0, max=t0, message="", resultat=None)
+        _GPU.update(vu=0.0, stop=False, fini=False)
+
+    def tache():
+        debut, fin, arret, message, effort, mesure = time.monotonic(), None, False, "", 0.0, False
+        try:
+            while True:
+                time.sleep(pas)
+                la = time.monotonic()
+                if _GPU["stop"]:
+                    message = "Test arrêté."
+                    break
+                if not _GPU["vu"]:
+                    if la - debut > attente:
+                        message = "La page du test ne s'est pas ouverte."
+                        break
+                    continue
+                if fin is None:
+                    fin = la + duree
+                if la - _GPU["vu"] > 5:
+                    message = "La page du test a été fermée ou cachée. Garde-la visible et recommence."
+                    break
+                t, ch = lire_live()["gpu_temp"], charge_gpu()
+                if t is None:
+                    message = "Test arrêté : la température n'est plus lue."
+                    break
+                if ch is not None:
+                    mesure = True
+                    effort += pas if ch >= 50 else 0
+                TEST_GPU.update(temp=t, max=max(TEST_GPU["max"], t), reste=max(0, round(fin - la)))
+                if t >= TEMP_STOP_GPU:
+                    arret = True
+                    break
+                if la >= fin:
+                    break
+        except Exception:
+            log_erreur("test de la carte graphique")
+            message = "Le test a échoué."
+        TEST_GPU["message"] = message
+        if not message:
+            TEST_GPU["resultat"] = juger_gpu(TEST_GPU["max"], arret, effort if mesure else None, duree)
+        _GPU["fini"] = True
+        TEST_GPU["en_cours"] = False
+
+    threading.Thread(target=tache, daemon=True).start()
+    return {"ok": True, "message": "Test lancé."}
+
+
+def etat_gpu(cachee, langue):
+    """Appelé chaque seconde par la page : c'est aussi la preuve qu'elle est ouverte et visible."""
+    if not cachee:
+        _GPU["vu"] = time.monotonic()
+    return {"heure": int(time.time() * 1000), "temp": TEST_GPU["temp"], "reste": TEST_GPU["reste"],
+            "fini": _GPU["fini"], "langue": langue}
+
+
+# --------------------------------------------------------------------------
+# Test du disque : fichier temporaire, déjà effacé du dossier pendant le test
+# --------------------------------------------------------------------------
+TEST_DISQUE = {"en_cours": False, "lignes": [], "resultat": None}
+BLOC = 8 << 20
+
+
+def mesurer_disque(dossier="/var/tmp", mo=512, maxi=12.0, petits=3.0):
+    if shutil.disk_usage(dossier).free < 2 << 30:
+        return {"erreur": "Pas assez de place : il faut 2 Go libres."}
+    chemin = os.path.join(dossier, "diagnostic-pc-" + secrets.token_hex(8))
+    base = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    direct = True   # O_DIRECT : sans la mémoire cache de Linux, sinon on mesure la RAM
+    try:
+        fd = os.open(chemin, base | os.O_DIRECT, 0o600)
+    except OSError:
+        direct = False
+        fd = os.open(chemin, base, 0o600)
+    try:
+        os.unlink(chemin)
+        with mmap.mmap(-1, BLOC) as tampon:
+            tampon.write(os.urandom(BLOC))
+            t, fait = time.monotonic(), 0
+            while fait < mo << 20 and (time.monotonic() - t < maxi or not fait):
+                fait += os.pwrite(fd, tampon, fait)
+            os.fsync(fd)
+            ecriture = fait / 1e6 / (time.monotonic() - t)
+            if not direct:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            t, lu = time.monotonic(), 0
+            while lu < fait and (time.monotonic() - t < maxi or not lu):
+                n = os.preadv(fd, [tampon], lu)
+                if not n:
+                    break
+                lu += n
+            lecture = lu / 1e6 / (time.monotonic() - t)
+            if not direct:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            places, nb, t = fait // 4096, 0, time.monotonic()
+            with memoryview(tampon) as vue, vue[:4096] as page:
+                while time.monotonic() - t < petits:
+                    os.preadv(fd, [page], secrets.randbelow(places) * 4096)
+                    nb += 1
+            return {"ecriture": ecriture, "lecture": lecture, "petits": nb * 4096 / 1e6 / (time.monotonic() - t)}
+    finally:
+        os.close(fd)
+
+
+def juger_disque(lecture):
+    if lecture >= 1500:
+        return {"etat": "ok", "detail": "Très rapide (niveau SSD NVMe)"}
+    if lecture >= 300:
+        return {"etat": "ok", "detail": "Rapide (niveau SSD)"}
+    if lecture >= 60:
+        return {"etat": "info", "detail": "Normal pour un disque dur, lent pour un SSD"}
+    return {"etat": "warn", "detail": "Lent"}
+
+
+def tester_disque():
+    with VERROU:
+        if TEST_DISQUE["en_cours"]:
+            return {"ok": False, "message": "Le test est déjà en cours."}
+        TEST_DISQUE["en_cours"] = True
+    try:
+        m = mesurer_disque()
+    except OSError:
+        log_erreur("test du disque")
+        m = {"erreur": "Le test du disque a échoué."}
+    finally:
+        TEST_DISQUE["en_cours"] = False
+    if "erreur" in m:
+        TEST_DISQUE.update(lignes=[], resultat=None)
+        return {"ok": False, "message": m["erreur"]}
+    TEST_DISQUE["resultat"] = juger_disque(m["lecture"])
+    TEST_DISQUE["lignes"] = [
+        {"label": "Lecture", "etat": "info", "detail": "%d Mo/s" % round(m["lecture"])},
+        {"label": "Écriture", "etat": "info", "detail": "%d Mo/s" % round(m["ecriture"])},
+        {"label": "Petits fichiers", "etat": "info", "detail": ("%.1f Mo/s" % m["petits"]).replace(".", ",")},
+        dict(TEST_DISQUE["resultat"], label="Verdict")]
+    return {"ok": True}
 
 
 # --------------------------------------------------------------------------
@@ -995,7 +1225,7 @@ def tester_connexion():
 # --------------------------------------------------------------------------
 # Réglages d'apparence et résumé à copier
 # --------------------------------------------------------------------------
-CHOIX = {"theme": ("pc", "sombre", "clair"), "couleur": ("noir", "bleu", "violet")}
+CHOIX = {"theme": ("pc", "sombre", "clair"), "couleur": ("noir", "bleu", "violet"), "langue": ("pc", "fr", "en")}
 F_REGLAGES = os.path.join(RAPPORTS, "reglages-linux.json")
 
 
@@ -1021,8 +1251,9 @@ def changer_reglages(data):
     return r
 
 
-def texte_resume():
+def texte_resume(langue="fr"):
     """Texte court à coller dans un message, sans info privée."""
+    T = Traducteur(langue)
     c = checklist()
     L = ["Diagnostic PC du %s : %s (%s)" % (datetime.now().strftime("%d/%m/%Y"), c["verdict"]["titre"], c["verdict"]["detail"])]
     kv = {s["id"]: dict(map(tuple, s["kv"])) for s in ETAT_SCAN["sections"]}
@@ -1035,7 +1266,7 @@ def texte_resume():
     L += ["Carte graphique : " + r[0] for r in tab.get("gpu", {}).get("Cartes graphiques", [])]
     L += ["Disque : %s, %s, %s" % (r[1], r[2], r[3]) for r in tab.get("stockage", {}).get("Disques", [])]
     L += ["- %s : %s" % (i["label"], i["detail"]) for i in c["items"] if i["etat"] in ("warn", "bad")]
-    return masquer_prive("\n".join(L), infos_privees())
+    return masquer_prive("\n".join(T(x) for x in L), infos_privees())
 
 
 # --------------------------------------------------------------------------
@@ -1088,7 +1319,7 @@ def nombre(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def svg_courbe(hist):
+def svg_courbe(hist, T=str):
     hist = [h for h in hist or [] if isinstance(h, dict)]
     if not hist or len(hist) < 2:
         return ""
@@ -1111,9 +1342,9 @@ def svg_courbe(hist):
             lignes += '<polyline fill="none" stroke="%s" stroke-width="2" stroke-dasharray="%s" points="%s"/>' % (
                 coul, dash, p)
     return ('<svg viewBox="0 0 %d %d" style="width:100%%;height:auto;border:1px solid #ddd;border-radius:8px">%s</svg>'
-            '<p class="leg"><b style="color:#111">━ Température CPU (°C)</b> &nbsp; '
-            '<b style="color:#888">┅ Utilisation CPU (%%)</b> &nbsp; <b style="color:#2563eb">━ Ventilateur '
-            '(tr/min)</b></p>') % (W, Hh, lignes)
+            '<p class="leg"><b style="color:#111">━ %s</b> &nbsp; <b style="color:#888">┅ %s</b> &nbsp; '
+            '<b style="color:#2563eb">━ %s</b></p>') % (W, Hh, lignes, T("Température CPU (°C)"),
+                                                        T("Utilisation CPU (%)"), T("Ventilateur (tr/min)"))
 
 
 EXPORTS = {}      # nom du rapport -> chemin réel (seuls ces fichiers peuvent être rouverts)
@@ -1130,45 +1361,50 @@ def infos_privees():
     return [m for m in mots if m and m not in ("root", "localhost", "(caché)")]
 
 
-def exporter(hist, masquer=False):
+def exporter(hist, masquer=False, langue="fr"):
+    T = Traducteur(langue)
     nom = "Diagnostic-Linux_%s_%s.html" % (
         "partage" if masquer else (re.sub(r"[^A-Za-z0-9_-]", "", socket.gethostname()) or "PC"),
         datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
-    e = H.escape
-    corps = "<h1>Diagnostic PC (Linux)</h1><p>Rapport du %s</p>" % e(datetime.now().strftime("%d/%m/%Y à %H:%M"))
+
+    def e(x):
+        return H.escape(T(x))
+
+    corps = "<h1>%s</h1><p>%s</p>" % (e("Diagnostic PC (Linux)"), e(datetime.now().strftime("Rapport du %d/%m/%Y à %H:%M")))
     c = checklist()
-    corps += "<h2>Bilan : %s</h2><p>%s</p>" % (e(c["verdict"]["titre"]), e(c["verdict"]["detail"]))
+    corps += "<h2>%s</h2><p>%s</p>" % (e("Bilan : " + c["verdict"]["titre"]), e(c["verdict"]["detail"]))
     corps += "<h2>Checklist</h2><table>"
     sym = {"ok": "✔", "warn": "!", "bad": "✖", "info": "i"}
     for it in c["items"]:
         corps += '<tr class="%s"><td>%s</td><td>%s</td><td>%s</td></tr>' % (
             it["etat"], sym[it["etat"]], e(it["label"]),
-            e(it["detail"]) + ("<br><b>Que faire :</b> " + e(it["conseil"]) if it["conseil"] else ""))
+            e(it["detail"]) + ("<br><b>%s</b> %s" % (e("Que faire :"), e(it["conseil"])) if it["conseil"] else ""))
     corps += "</table>"
     ev = ETAT_SCAN["evolution"]
     if ev and ev["lignes"]:
-        corps += "<h2>Évolution depuis le %s</h2><table>" % e(ev["depuis"])
+        corps += "<h2>%s</h2><table>" % e("Évolution depuis le " + ev["depuis"])
         corps += "".join("<tr><th>%s</th><td>%s</td><td>%s</td><td>%s</td></tr>" % (
             e(x["mesure"]), e(x["avant"]), e(x["maintenant"]), e(x["ecart"])) for x in ev["lignes"]) + "</table>"
-    if TEST_NET["lignes"]:
-        corps += "<h2>Test de connexion</h2><table>"
-        corps += "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(x["label"]), e(x["detail"])) for x in TEST_NET["lignes"])
-        corps += "</table>"
+    for titre, test in (("Test de connexion", TEST_NET), ("Test du disque", TEST_DISQUE)):
+        if test["lignes"]:
+            corps += "<h2>%s</h2><table>" % e(titre)
+            corps += "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(x["label"]), e(x["detail"])) for x in test["lignes"])
+            corps += "</table>"
     if hist:
-        corps += "<h2>Courbe (dernières mesures)</h2>" + svg_courbe(hist)
+        corps += "<h2>%s</h2>" % e("Courbe (dernières mesures)") + svg_courbe(hist, T)
     L = lire_live()
-    corps += "<h2>Capteurs au moment du rapport</h2><table>"
+    corps += "<h2>%s</h2><table>" % e("Capteurs au moment du rapport")
     for t in L["temps"]:
         corps += "<tr><td>%s</td><td>%s</td><td>%s °C</td></tr>" % (e(t["capteur"]), e(t["label"]), t["c"])
     for f in L["fans"]:
-        corps += "<tr><td>Ventilateur</td><td>%s</td><td>%s tr/min</td></tr>" % (e(f["nom"]), f["rpm"])
+        corps += "<tr><td>%s</td><td>%s</td><td>%s</td></tr>" % (e("Ventilateur"), e(f["nom"]), e("%s tr/min" % f["rpm"]))
     if not L["fans"]:
-        corps += "<tr><td>Ventilateur</td><td colspan=2>Vitesse non transmise par le PC</td></tr>"
+        corps += "<tr><td>%s</td><td colspan=2>%s</td></tr>" % (e("Ventilateur"), e("Vitesse non transmise par le PC"))
     corps += "</table>"
     for s in ETAT_SCAN["sections"]:
         corps += "<h2>%s</h2>" % e(s["titre"])
         if s["kv"]:
-            corps += "<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), "[masqué]" if masquer and k in PRIVES else e(str(v))) for k, v in s["kv"]) \
+            corps += "<table>" + "".join("<tr><th>%s</th><td>%s</td></tr>" % (e(k), e("[masqué]") if masquer and k in PRIVES else e(str(v))) for k, v in s["kv"]) \
                      + "</table>"
         for t in s["tables"]:
             corps += "<h3>%s</h3><table><tr>%s</tr>" % (e(t["titre"]), "".join("<th>%s</th>" % e(c) for c in t["cols"]))
@@ -1178,14 +1414,14 @@ def exporter(hist, masquer=False):
             corps += '<p class="note">%s</p>' % e(n)
     if masquer:
         corps = masquer_prive(corps, [e(m) for m in infos_privees()])
-    page = ("<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'><title>Diagnostic Linux</title><style>"
+    page = ("<!DOCTYPE html><html lang='@@LANGUE@@'><head><meta charset='utf-8'><title>Diagnostic Linux</title><style>"
             "body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:30px auto;padding:0 16px;color:#111}"
             "h1{margin-bottom:0}h2{margin-top:32px;border-bottom:2px solid #111;padding-bottom:4px}"
             "table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #ddd;padding:6px 8px;"
             "text-align:left;vertical-align:top}th{background:#f4f4f5;width:30%}.note{color:#666}"
             "tr.ok td:first-child{color:#16a34a;font-weight:bold}tr.warn td:first-child{color:#ca8a04;font-weight:bold}"
             "tr.bad td:first-child{color:#dc2626;font-weight:bold}tr.info td:first-child{color:#2563eb}"
-            ".leg{font-size:13px}</style></head><body>@@CORPS@@</body></html>").replace("@@CORPS@@", corps)
+            ".leg{font-size:13px}</style></head><body>@@CORPS@@</body></html>").replace("@@LANGUE@@", langue).replace("@@CORPS@@", corps)
     chemin = os.path.join(RAPPORTS, nom)
     try:
         os.makedirs(RAPPORTS, exist_ok=True)
@@ -1208,6 +1444,10 @@ def exporter(hist, masquer=False):
 # --------------------------------------------------------------------------
 with open(os.path.join(BASE, "interface.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
+
+
+def langue_de(q):
+    return "en" if q.get("langue") == ["en"] else "fr"
 
 
 class Gestion(BaseHTTPRequestHandler):
@@ -1254,11 +1494,20 @@ class Gestion(BaseHTTPRequestHandler):
             if p == "/api/checklist":
                 return self.envoyer(200, checklist())
             if p == "/api/resume":
-                return self.envoyer(200, {"texte": texte_resume()})
+                return self.envoyer(200, {"texte": texte_resume(langue_de(q))})
             if p == "/api/reglages":
                 return self.envoyer(200, lire_reglages())
+            if p == "/api/langue":
+                return self.envoyer(200, rd(F_LANGUE) or "null")
+            if p == "/gpu":
+                return self.envoyer(200, rd(F_GPU), "text/html; charset=utf-8")
+            if p == "/api/gpu/etat":
+                return self.envoyer(200, etat_gpu(q.get("cache") == ["1"], langue_de(q)))
             if p == "/api/outils":
-                return self.envoyer(200, {"froid": TEST_FROID, "net": TEST_NET, "mesurable": lire_live()["cpu_temp"] is not None})
+                L = lire_live()
+                return self.envoyer(200, {"froid": TEST_FROID, "net": TEST_NET, "gpu": TEST_GPU, "disque": TEST_DISQUE,
+                                          "mesurable": L["cpu_temp"] is not None, "page_gpu": os.path.isfile(F_GPU),
+                                          "gpu_mesurable": L["gpu_temp"] is not None})
             if p == "/api/pilotes/etat":
                 return self.envoyer(200, JOB)
             if p == "/rapport":
@@ -1291,7 +1540,8 @@ class Gestion(BaseHTTPRequestHandler):
                 data = data if isinstance(data, dict) else {}
                 hist = data.get("historique")
                 return self.envoyer(200, exporter(hist if isinstance(hist, list) else [],
-                                                  masquer=data.get("masquer") is True))
+                                                  masquer=data.get("masquer") is True,
+                                                  langue="en" if data.get("langue") == "en" else "fr"))
             if p == "/api/reglages":
                 return self.envoyer(200, changer_reglages(data if isinstance(data, dict) else {}))
             if p == "/api/froid/lancer":
@@ -1299,6 +1549,13 @@ class Gestion(BaseHTTPRequestHandler):
             if p == "/api/froid/arreter":
                 _STOP_FROID.set()
                 return self.envoyer(200, {"ok": True})
+            if p == "/api/gpu/lancer":
+                return self.envoyer(200, lancer_test_gpu())
+            if p == "/api/gpu/arreter":
+                _GPU["stop"] = True
+                return self.envoyer(200, {"ok": True})
+            if p == "/api/disque":
+                return self.envoyer(200, tester_disque())
             if p == "/api/connexion":
                 return self.envoyer(200, tester_connexion())
             if p == "/api/pilotes/liste":

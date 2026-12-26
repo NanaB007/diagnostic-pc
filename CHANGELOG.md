@@ -1,5 +1,12 @@
 # Nouveautés
 
+## Windows 10.0 et Linux 3.0 (26 décembre 2026)
+
+- **Anglais** : l'appli, les rapports et le résumé existent en français et en anglais. La langue suit celle du PC, ou se choisit dans les réglages.
+- **Test du disque** : vitesse de lecture, d'écriture et des petits fichiers, avec un verdict.
+- **Test de la carte graphique** : une minute à fond dans le navigateur, arrêt automatique à 88 °C.
+- **Windows plus fluide** : l'analyse et les tests tournent en arrière-plan, la fenêtre ne se fige plus.
+
 ## Windows 9.0 et Linux 2.0 (26 décembre 2026)
 
 ### Nouveau, sur Windows et Linux

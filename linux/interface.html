@@ -96,6 +96,45 @@ const api = (p, body) => fetch(p + (p.includes('?') ? '&' : '?') + 'k=' + encode
 const esc = s => String(s ?? '-').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = id => document.getElementById(id);
 
+// ---------- Langue : chaque texte ajouté à la page est traduit s'il le faut (même règle que Traducteur en Python) ----------
+let langue = 'fr', textes = null, motifs = [];
+const memo = new Map();
+function T(s) {
+  if (!textes || !s) return s;
+  if (memo.has(s)) return memo.get(s);
+  let r = textes.get(s);
+  if (r === undefined) {
+    const m = s.match(/^([^\p{L}\p{N}_«(\[]+)([\s\S]+)$/u);
+    if (m) r = m[1] + T(m[2]);
+    else {
+      r = s;
+      for (const [re, modele] of motifs) { const g = s.match(re); if (g) { r = modele.replace(/\{(\d)\}/g, (_, i) => T(g[+i] || '')); break; } }
+    }
+  }
+  r = r.replace(/(\d) (To|Go|Mo|Ko)\b/g, (_, a, u) => a + ' ' + {To: 'TB', Go: 'GB', Mo: 'MB', Ko: 'KB'}[u]).replace(/(\d) tr\/min/g, '$1 rpm').replace(/^tr\/min$/, 'rpm');
+  if (memo.size > 4000) memo.clear();
+  memo.set(s, r);
+  return r;
+}
+function traduireNoeud(x) {
+  if (x.nodeType === 3) {
+    if (x.parentNode && /^(SCRIPT|STYLE)$/.test(x.parentNode.nodeName)) return;
+    const [, a, t, b] = x.data.match(/^(\s*)([\s\S]*?)(\s*)$/), r = T(t.replace(/\s+/g, x.parentNode && x.parentNode.nodeName === 'PRE' ? '$&' : ' '));
+    if (t && r !== t) x.data = a + r + b;
+  } else if (x.nodeType === 1) { if (x.title) x.title = T(x.title); x.childNodes.forEach(traduireNoeud); }
+}
+async function choisirLangue() {
+  langue = reglages.langue === 'pc' ? (navigator.language.toLowerCase().startsWith('fr') ? 'fr' : 'en') : reglages.langue;
+  if (langue !== 'en') return;
+  const j = await api('/api/langue');
+  if (!j) { langue = 'fr'; return; }
+  textes = new Map(j.textes); motifs = j.motifs.map(([a, b]) => [new RegExp(a), b]);
+  document.documentElement.lang = 'en'; document.title = T(document.title);
+  traduireNoeud(document.body);
+  new MutationObserver(l => l.forEach(m => m.type === 'characterData' ? traduireNoeud(m.target) : m.addedNodes.forEach(traduireNoeud)))
+    .observe(document.body, {childList: true, subtree: true, characterData: true});
+}
+
 let page = 'live', scan = null, live = null, hist = [], checks = null, pil = {sortie: '', job: null};
 const MAXH = 200;
 
@@ -201,7 +240,7 @@ function dessiner() {
     g.textAlign = 'right'; g.fillText((100 - 25 * i) + '', gl - 8, y + 4);
     g.textAlign = 'left'; g.fillText(Math.round(rpmMax * (1 - i / 4)) + '', gl + w + 8, y + 4);
   }
-  g.textAlign = 'left'; g.fillText('°C / %', 4, Hh - 4); g.textAlign = 'right'; g.fillText('tr/min', W - 4, Hh - 4);
+  g.textAlign = 'left'; g.fillText('°C / %', 4, Hh - 4); g.textAlign = 'right'; g.fillText(T('tr/min'), W - 4, Hh - 4);
   const trace = (cle, vmax, col, dash) => {
     g.strokeStyle = col; g.lineWidth = 2.2; g.setLineDash(dash); g.beginPath(); let go = false;
     hist.forEach((p, i) => {
@@ -233,7 +272,7 @@ function pageChecklist(P) {
 }
 
 // ---------- Outils et réglages ----------
-let outils = null, reglages = {theme: 'pc', couleur: 'noir'}, netEnCours = false;
+let outils = null, reglages = {theme: 'pc', couleur: 'noir', langue: 'pc'}, netEnCours = false, disqueEnCours = false;
 const prefClair = matchMedia('(prefers-color-scheme: light)');
 function appliquerTheme() {
   const c = document.documentElement.classList;
@@ -246,27 +285,48 @@ const etatHtml = l => `<div class="check"><div class="ic ${l.etat}">${{ok: '✓'
 
 function pageOutils(P) {
   if (!outils) { P.innerHTML = '<div class="charge"><div class="rond"></div>Chargement…</div>'; suivreOutils(); return; }
-  const f = outils.froid;
+  const f = outils.froid, gp = outils.gpu, occupe = f.en_cours || gp.en_cours;
   const groupe = (cle, titre, opts) => `<div class="note">${titre}</div><div class="choix">` + opts.map(([v, t]) =>
     `<button class="btn ${reglages[cle] === v ? '' : 'sec'}" data-cle="${cle}" data-v="${v}" aria-pressed="${reglages[cle] === v}">${reglages[cle] === v ? '✓ ' : ''}${t}</button>`).join('') + '</div>';
   P.innerHTML = `
     <div class="carte"><h3>🌡 Test de refroidissement (1 minute)</h3>
       <p class="note">Fait travailler le processeur à fond et regarde s'il reste au frais. Le test s'arrête tout seul à 95 °C. Ferme d'abord tes jeux et tes logiciels.</p>
       ${f.en_cours ? `<p class="verdict">${n(f.temp, '°C')} <small style="font-size:16px;color:var(--muted)">encore ${f.reste} s, maximum ${n(f.max)} °C</small></p><button class="btn sec" id="bStop">■ Arrêter le test</button>`
-        : outils.mesurable ? '<p><button class="btn" id="bFroid">▶ Lancer le test</button></p>' : '<p class="aide">👉 La température du processeur n\'est pas lue sur ce PC : le test est bloqué.</p>'}
+        : outils.mesurable ? `<p><button class="btn" id="bFroid" ${occupe ? 'disabled' : ''}>▶ Lancer le test</button></p>` : '<p class="aide">👉 La température du processeur n\'est pas lue sur ce PC : le test est bloqué.</p>'}
       ${f.resultat ? etatHtml({label: 'Résultat', ...f.resultat}) : ''}${f.message ? `<p class="note">${esc(f.message)}</p>` : ''}</div>
+    ${!outils.page_gpu ? '' : `<div class="carte"><h3>🎮 Test de la carte graphique (1 minute)</h3>
+      <p class="note">Ouvre une page dans ton navigateur qui fait travailler la carte graphique à fond. Garde cette page visible. Le test s'arrête tout seul à 88 °C.</p>
+      ${gp.en_cours ? `<p class="verdict">${n(gp.temp, '°C')} <small style="font-size:16px;color:var(--muted)">encore ${gp.reste} s, maximum ${n(gp.max)} °C</small></p><button class="btn sec" id="bStopGpu">■ Arrêter le test</button>`
+        : outils.gpu_mesurable ? `<p><button class="btn" id="bGpu" ${occupe ? 'disabled' : ''}>▶ Lancer le test</button></p>` : '<p class="aide">👉 La température de la carte graphique n\'est pas lue sur ce PC : le test est bloqué.</p>'}
+      ${gp.resultat ? etatHtml({label: 'Résultat', ...gp.resultat}) : ''}${gp.message ? `<p class="note">${esc(gp.message)}</p>` : ''}</div>`}
+    <div class="carte"><h3>💾 Test des disques (30 secondes)</h3>
+      <p class="note">Mesure la vitesse du disque système avec un fichier temporaire de 512 Mo, effacé à la fin. Ferme d'abord les téléchargements et les jeux.</p>
+      <p><button class="btn" id="bDisque" ${disqueEnCours ? 'disabled' : ''}>${disqueEnCours ? 'Test en cours…' : '▶ Tester le disque'}</button></p>${outils.disque.lignes.map(etatHtml).join('')}</div>
     <div class="carte"><h3>🌐 Test de connexion (10 secondes)</h3>
       <p class="note">Montre si les coupures ou les lags viennent du Wi-Fi, de la box ou d'internet. Envoie quelques petits signaux à ta box et au serveur public 1.1.1.1.</p>
       <p><button class="btn" id="bNet" ${netEnCours ? 'disabled' : ''}>${netEnCours ? 'Test en cours…' : '▶ Tester la connexion'}</button></p>${outils.net.lignes.map(etatHtml).join('')}</div>
-    <div class="carte"><h3>🎨 Apparence</h3>
+    <div class="carte"><h3>🎨 Apparence et langue</h3>
       ${groupe('theme', 'Thème', [['pc', 'Comme le PC'], ['sombre', 'Sombre'], ['clair', 'Clair']])}
-      ${groupe('couleur', 'Couleur des boutons et de la courbe', [['noir', 'Noir et blanc'], ['bleu', 'Bleu'], ['violet', 'Violet']])}</div>`;
+      ${groupe('couleur', 'Couleur des boutons et de la courbe', [['noir', 'Noir et blanc'], ['bleu', 'Bleu'], ['violet', 'Violet']])}
+      ${groupe('langue', 'Langue', [['pc', 'Comme le PC'], ['fr', 'Français'], ['en', 'English']])}</div>`;
   const clic = (id, f) => { if ($(id)) $(id).onclick = f; };
   clic('bFroid', async () => { const r = await api('/api/froid/lancer', {}); if (!r.ok) toast(esc(r.message)); suivreOutils(); });
   clic('bStop', async () => { await api('/api/froid/arreter', {}); suivreOutils(); });
+  clic('bGpu', async () => {
+    const w = open('', '_blank');   // ouvert tout de suite, sinon le navigateur bloque la page
+    const r = await api('/api/gpu/lancer', {});
+    if (!r.ok) { if (w) w.close(); toast(esc(r.message)); } else if (w) w.location = `/gpu?langue=${langue}&k=${encodeURIComponent(K)}`;
+    suivreOutils();
+  });
+  clic('bStopGpu', async () => { await api('/api/gpu/arreter', {}); suivreOutils(); });
+  clic('bDisque', async () => {
+    disqueEnCours = true; pageOutils(P);
+    try { const r = await api('/api/disque', {}); if (!r.ok) toast(esc(r.message)); } catch (e) { toast('✕ Le test a échoué.'); }
+    disqueEnCours = false; suivreOutils();
+  });
   clic('bNet', async () => { netEnCours = true; pageOutils(P); try { outils.net = await api('/api/connexion', {}); } catch (e) { toast('✕ Le test a échoué.'); } netEnCours = false; if (page === 'outils') pageOutils(P); });
   P.querySelectorAll('[data-cle]').forEach(b => b.onclick = async () => {
-    reglages = await api('/api/reglages', {[b.dataset.cle]: b.dataset.v}); appliquerTheme(); pageOutils(P);
+    reglages = await api('/api/reglages', {[b.dataset.cle]: b.dataset.v}); if (b.dataset.cle === 'langue') return location.reload(); appliquerTheme(); pageOutils(P);
   });
 }
 let suiviOutils = null;
@@ -274,7 +334,7 @@ async function suivreOutils() {
   clearTimeout(suiviOutils);
   try { outils = await api('/api/outils'); } catch (e) { if (!ferme) suiviOutils = setTimeout(suivreOutils, 1500); return; }
   if (page === 'outils') pageOutils($('page'));
-  if (outils.froid.en_cours) suiviOutils = setTimeout(suivreOutils, 1000);
+  if (outils.froid.en_cours || outils.gpu.en_cours) suiviOutils = setTimeout(suivreOutils, 1000);
 }
 
 function pagePilotes(P) {
@@ -298,7 +358,7 @@ function pagePilotes(P) {
     <div class="aide">Autre moyen : ouvre <b>Logiciels et mises à jour</b> → onglet <b>Pilotes additionnels</b>.</div>`;
   $('bChercher').onclick = async () => { pil.sortie = 'Recherche en cours…'; pagePilotes(P); try { pil.sortie = (await api('/api/pilotes/liste', {})).sortie; } catch (e) { pil.sortie = 'La recherche a échoué. Réessaie.'; } if (page === 'pilotes') pagePilotes(P); };
   $('bInstaller').onclick = async () => {
-    if (!confirm("Installer les pilotes recommandés par Ubuntu ?\nCela peut prendre plusieurs minutes. Il faudra redémarrer après.")) return;
+    if (!confirm(T("Installer les pilotes recommandés par Ubuntu ?\nCela peut prendre plusieurs minutes. Il faudra redémarrer après."))) return;
     const r = await api('/api/pilotes/installer', {}); toast(esc(r.message)); suivreJob();
   };
 }
@@ -347,23 +407,25 @@ function horsLigne() {
 }
 
 $('btnExport').onclick = async () => {
-  const masquer = confirm("Vas-tu partager ce rapport ?\n\nOK = je cache le nom du PC, ton nom d'utilisateur, les adresses et le nom du Wi-Fi.\nAnnuler = rapport complet, à garder pour toi.");
+  const masquer = confirm(T("Vas-tu partager ce rapport ?\n\nOK = je cache le nom du PC, ton nom d'utilisateur, les adresses et le nom du Wi-Fi.\nAnnuler = rapport complet, à garder pour toi."));
   $('btnExport').disabled = true;
   try {
-    const r = await api('/api/export', {historique: hist, masquer});
+    const r = await api('/api/export', {historique: hist, masquer, langue});
     toast(`✓ Rapport enregistré : ${esc(r.chemin)}<br><a target="_blank" href="/rapport?f=${encodeURIComponent(r.fichier)}&k=${encodeURIComponent(K)}">Ouvrir le rapport</a>`, 12000);
   } catch (e) { toast('✕ Le rapport n\'a pas pu être créé.'); } finally { $('btnExport').disabled = false; }
 };
 $('btnCopier').onclick = async () => {
-  try { await navigator.clipboard.writeText((await api('/api/resume')).texte); toast('✓ Résumé copié : colle-le où tu veux avec Ctrl + V. Il ne contient pas le nom du PC.'); }
+  try { await navigator.clipboard.writeText((await api('/api/resume?langue=' + langue)).texte); toast('✓ Résumé copié : colle-le où tu veux avec Ctrl + V. Il ne contient pas le nom du PC.'); }
   catch (e) { toast('✕ La copie a échoué, réessaie.'); }
 };
 $('btnRescan').onclick = async () => { await api('/api/rescan', {}); scan = null; majNav(); rendre(); setTimeout(boucleScan, 500); };
-$('btnQuit').onclick = async () => { if (!confirm('Fermer l\'appli ?')) return; try { const r = await api('/api/quitter', {}); if (!r.ok) return toast(esc(r.message)); } catch (e) {} horsLigne(); };
+$('btnQuit').onclick = async () => { if (!confirm(T('Fermer l\'appli ?'))) return; try { const r = await api('/api/quitter', {}); if (!r.ok) return toast(esc(r.message)); } catch (e) {} horsLigne(); };
 window.addEventListener('resize', dessiner);
 
-api('/api/reglages').then(r => { reglages = r; appliquerTheme(); }).catch(() => {});
-rendre(); boucleScan(); boucleLive();
+(async () => {
+  try { reglages = await api('/api/reglages'); appliquerTheme(); await choisirLangue(); } catch (e) {}
+  rendre(); boucleScan(); boucleLive();
+})();
 </script>
 </body>
 </html>
