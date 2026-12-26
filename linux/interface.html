@@ -53,7 +53,7 @@ pre{background:var(--survol);border:1px solid var(--bord);border-radius:8px;padd
 @keyframes t{to{transform:rotate(360deg)}}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--txt);color:var(--bg);padding:12px 16px;border-radius:10px;font-weight:600;display:none;max-width:420px}
 .toast a{color:inherit}
-.verdict{font-size:28px;font-weight:700}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--bad)}.verdict.info{color:var(--muted)}.check .aide{color:var(--muted);font-size:13px;margin-top:3px;opacity:.85}
+.verdict{font-size:28px;font-weight:700}.verdict.ok{color:var(--ok)}.verdict.warn{color:var(--warn)}.verdict.bad{color:var(--bad)}.verdict.info{color:var(--muted)}.check .sens{color:var(--muted);font-size:13px;margin-top:3px;opacity:.85}
 .quoi{margin-top:4px;font-size:15px}
 .choix{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}
 .btn:focus-visible,nav button:focus-visible{outline:2px solid var(--info);outline-offset:2px}
@@ -267,7 +267,7 @@ function pageChecklist(P) {
     <div class="aide">👉 Mise à jour automatique toutes les 6 secondes.
     <b style="color:var(--ok)">✓ ${nb('ok')} OK</b> · <b style="color:var(--warn)">! ${nb('warn')} à surveiller</b> ·
     <b style="color:var(--bad)">✕ ${nb('bad')} problème(s)</b></div><div class="carte">` +
-    checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div>${i.quoi ? `<div class="aide">${esc(i.quoi)}</div>` : ''}${i.conseil ? `<div class="quoi">👉 <b>Que faire :</b> ${esc(i.conseil)}</div>` : ''}</div></div>`).join('') + '</div>' +
+    checks.items.map(i => `<div class="check"><div class="ic ${i.etat}">${sym[i.etat]}</div><div><div>${esc(i.label)}</div><div class="d">${esc(i.detail)}</div>${i.quoi ? `<div class="sens">${esc(i.quoi)}</div>` : ''}${i.conseil ? `<div class="quoi">👉 <b>Que faire :</b> ${esc(i.conseil)}</div>` : ''}</div></div>`).join('') + '</div>' +
     (!ev ? '' : `<div class="carte"><h3>📈 Évolution${ev.depuis ? ' depuis le ' + esc(ev.depuis) : ''}</h3>` + (ev.lignes.length
       ? '<table><tr><th>Mesure</th><th>Avant</th><th>Maintenant</th><th>Évolution</th></tr>' + ev.lignes.map(l => `<tr><td>${esc(l.mesure)}</td><td>${esc(l.avant)}</td><td>${esc(l.maintenant)}</td><td style="color:var(--${l.etat}, inherit)">${esc(l.ecart)}</td></tr>`).join('') + '</table>'
       : `<p class="note">${ev.depuis ? 'Rien à comparer pour le moment.' : 'Première analyse de ce PC. Relance l\'appli un autre jour : tu verras ici ce qui a changé.'}</p>`) + '</div>');
