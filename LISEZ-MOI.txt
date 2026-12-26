@@ -25,8 +25,24 @@ Menu a gauche :
   plantages / ecrans bleus, mises a jour
 - Logiciels installes et programmes au demarrage
 
+- Outils & reglages :
+  * Test de refroidissement (1 minute) : processeur a fond, le test
+    s'arrete tout seul a 95 C
+  * Test de la carte graphique (1 minute) : dans le navigateur, garde
+    la page visible ; il s'arrete tout seul a 88 C
+  * Test du disque de Windows : sa vitesse (fichier de 512 Mo
+    efface a la fin)
+  * Test de connexion : PC > box > internet
+  * Apparence et langue : theme, couleur des boutons, francais ou anglais
+- Vue d'ensemble : un bilan (Bon etat / A surveiller / Probleme) avec
+  "Que faire" pour chaque point, et l'evolution depuis la derniere fois
+
 Boutons en bas a gauche :
+- Copier le resume : texte court a coller dans un message
 - Exporter le rapport : cree un rapport HTML dans Rapports\
+  L'appli demande si tu vas le partager : si oui, elle cache les
+  numeros de serie, les adresses reseau et le nom du PC.
+  Relis le rapport avant de l'envoyer.
 - Relancer l'analyse
 - Test complet de la RAM (Windows, redemarre le PC)
 
@@ -79,7 +95,11 @@ Page "Ventilos & temperatures" > "Controle des ventilateurs" :
 - un curseur par ventilateur pour imposer une vitesse (en %)
 - "Auto" rend la main au PC, "Tout remettre en automatique"
 - Securite : tout repasse en automatique quand l'appli se ferme,
-  ou tout seul si le CPU depasse 90 C ou la carte graphique 88 C.
+  quand le PC se met en veille, ou tout seul si le CPU atteint
+  90 C ou la carte graphique 88 C. Le minimum est 30 %.
+- Si l'appli plante pendant un reglage manuel : redemarre le PC.
+- Si la temperature du CPU n'est pas lisible, le reglage manuel
+  est bloque.
 Marche sur la plupart des PC fixes (avec PawnIO) et certaines
 cartes graphiques. Sur la plupart des PC portables, ce n'est pas
 possible sans reglage specifique au modele.

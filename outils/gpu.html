@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!-- Test de la carte graphique, ouvert par Diagnostic PC (Windows et Linux). Ne se lance pas tout seul :
+     sans nouvelles de l'appli pendant 6 secondes, le calcul s'arrête. -->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostic PC - GPU</title>
+<style>
+body{margin:0;background:#09090b;color:#fafafa;font:17px/1.5 system-ui,"Segoe UI",sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;opacity:.35}
+main{position:relative;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;box-sizing:border-box}
+h1{font-size:26px;margin:0 0 8px}
+#t{font-size:84px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+#info{color:#d4d4d8;max-width:560px}
+small{color:#a1a1aa;margin-top:18px}
+button{margin-top:22px;background:#fafafa;color:#09090b;border:0;border-radius:8px;padding:12px 22px;font:inherit;font-weight:600;cursor:pointer}
+button:focus-visible{outline:3px solid #60a5fa;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<main>
+  <h1 id="titre"></h1>
+  <div id="t">…</div>
+  <div id="info" role="status"></div>
+  <button id="stop"></button>
+  <small id="carte"></small>
+</main>
+<script>
+const TX = {
+  fr: {titre: 'Test de la carte graphique', attente: 'Connexion à l\'appli…', garde: s => `Encore ${s} s. Garde cette page visible.`, stop: '■ Arrêter le test',
+    fini: 'Test terminé. Le résultat est dans l\'appli, tu peux fermer cette page.', perdu: 'Test arrêté : l\'appli ne répond plus. Tu peux fermer cette page.',
+    main: 'Test arrêté. Tu peux fermer cette page.', webgl: 'Ce navigateur ne peut pas utiliser la carte graphique (WebGL désactivé).', carte: 'Carte utilisée : '},
+  en: {titre: 'Graphics card test', attente: 'Connecting to the app…', garde: s => `${s} s left. Keep this page visible.`, stop: '■ Stop the test',
+    fini: 'Test finished. The result is in the app, you can close this page.', perdu: 'Test stopped: the app is no longer responding. You can close this page.',
+    main: 'Test stopped. You can close this page.', webgl: 'This browser cannot use the graphics card (WebGL is off).', carte: 'Card in use: '}
+};
+let L = TX.fr, etat = null, recu = 0, arret = '', charge = 1;
+const $ = id => document.getElementById(id), web = location.protocol.startsWith('http'), debut = Date.now();
+const args = new URLSearchParams(location.search), cle = args.get('k') || '', langueWeb = args.get('langue') || 'fr';
+
+// Nouvelles de l'appli : par le serveur local (Linux) ou par un petit fichier (Windows)
+window.recevoir = e => {
+  if (Date.now() - e.heure > 6000) return;          // vieux fichier d'un test précédent
+  etat = e; recu = Math.max(recu, e.heure); L = TX[e.langue] || TX.fr; document.documentElement.lang = e.langue; afficher();
+};
+function demander() {
+  if (arret) return;
+  if (web) fetch('/api/gpu/etat?k=' + encodeURIComponent(cle) + '&langue=' + langueWeb + '&cache=' + (document.hidden || arret ? 1 : 0)).then(r => r.json()).then(recevoir).catch(() => {});
+  else { const s = document.createElement('script'); s.src = '../Rapports/gpu-etat.js?' + Date.now(); s.onload = s.onerror = () => s.remove(); document.head.append(s); }
+  if (etat && etat.fini) finir('fini');
+  else if (Date.now() - (recu || debut) > 6000 || Date.now() - debut > 100000) finir('perdu');
+}
+function finir(pourquoi) { arret = pourquoi; afficher(); }
+function afficher() {
+  $('titre').textContent = L.titre; $('stop').textContent = L.stop; $('stop').hidden = !!arret;
+  $('t').textContent = etat && etat.temp != null ? Math.round(etat.temp) + ' °C' : '…';
+  $('info').textContent = arret ? L[arret] : etat ? L.garde(Math.max(0, Math.round(etat.reste))) : L.attente;
+  if (nomCarte) $('carte').textContent = L.carte + nomCarte;
+}
+$('stop').onclick = () => finir('main');
+
+// Calcul : un dessin lourd, répété de plus en plus jusqu'à occuper la carte, sans bloquer l'écran
+let nomCarte = '';
+const c = $('c'), gl = c.getContext('webgl', {powerPreference: 'high-performance', antialias: false});
+if (!gl) finir('webgl');
+else {
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  nomCarte = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  c.width = 1280; c.height = 720; gl.viewport(0, 0, 1280, 720);
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const pr = gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}'));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `precision highp float;uniform float t;
+    void main(){vec2 z=gl_FragCoord.xy/vec2(1280.,720.)*3.-1.5;float a=0.;
+    for(int i=0;i<48;i++){z=vec2(sin(z.x*z.x-z.y*z.y+t),cos(2.*z.x*z.y-t*.7))*1.3;a+=exp(-abs(z.x*z.y));}
+    gl_FragColor=vec4(vec3(a/48.),.12);}`));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr); gl.useProgram(pr);
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  const ut = gl.getUniformLocation(pr, 't'), px = new Uint8Array(4);
+  let avant = 0;
+  const image = h => {
+    if (arret) return;
+    const dt = h - avant; avant = h;
+    if (etat) {
+      if (dt < 26) charge = Math.min(600, charge * 1.12 + 0.2);        // la carte a encore de la marge
+      else if (dt > 45) charge = Math.max(1, charge * 0.7);            // trop lent : on allège, l'écran reste utilisable
+      for (let i = 0; i < Math.floor(charge); i++) { gl.uniform1f(ut, h / 2000 + i * 0.01); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);        // attend la fin du calcul pour mesurer le vrai temps
+    }
+    requestAnimationFrame(image);
+  };
+  c.addEventListener('webglcontextlost', () => finir('webgl'));
+  requestAnimationFrame(image);
+}
+afficher(); demander(); setInterval(demander, 1000);
+</script>
+</body>
+</html>

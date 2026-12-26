@@ -1,0 +1,30 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash -n linux/LANCER-DIAGNOSTIC.sh
+      - run: python3 -m unittest discover -s tests -v
+      - name: Avec les droits administrateur
+        run: sudo python3 -m unittest discover -s tests -v
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - run: mkdir captures & powershell -NoProfile -STA -ExecutionPolicy Bypass -File tests\test_windows.ps1
+        shell: cmd
+        env:
+          DIAG_CAPTURES: ${{ github.workspace }}\captures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-windows
+          path: captures

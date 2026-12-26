@@ -1,8 +1,9 @@
-Rapports/*.html
-Rapports/*.log
-LibreHardwareMonitor/*.zip
-LibreHardwareMonitor/*.dll
-LibreHardwareMonitor/*.exe
-linux/Rapports/*.html
-linux/Rapports/*.log
+# Les rapports contiennent des infos privées : ne jamais les publier
+Rapports/*
+linux/Rapports/*
+# Programmes téléchargés par l'appli ou ajoutés à la main sur la clé
+LibreHardwareMonitor/*
+HWiNFO/*
+!**/.garder
+!HWiNFO/A-LIRE.txt
 __pycache__/

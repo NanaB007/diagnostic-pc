@@ -39,6 +39,12 @@ L'APPLI  (menu a gauche)
   Checklist ........ verifications avec coches :
                      vert = OK, jaune = a surveiller,
                      rouge = probleme, bleu = information
+                     + quoi faire, et l'evolution depuis la
+                     derniere analyse
+  Outils et reglages  test de refroidissement (arret a 95 C),
+                     test de la carte graphique (arret a 88 C),
+                     vitesse du disque, connexion, theme,
+                     francais ou anglais
   Reparer les pilotes  appareils sans pilote + installation
                      des pilotes recommandes (outil officiel
                      Ubuntu "ubuntu-drivers")
@@ -50,8 +56,11 @@ L'APPLI  (menu a gauche)
 LES BOUTONS EN HAUT
 -------------------
   Relancer l'analyse ..... refait le scan complet
+  Copier le resume ....... texte court a coller
   Exporter le rapport .... cree un fichier HTML dans
                            le dossier  linux/Rapports
+                           (OK = version a partager, sans
+                           nom du PC ni adresses)
   Quitter (menu gauche) .. arrete l'appli
 
 
