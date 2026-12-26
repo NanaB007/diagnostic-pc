@@ -27,7 +27,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "3.2"
+VERSION = "3.3"
 BASE = os.path.dirname(os.path.abspath(__file__))
 RAPPORTS = os.path.join(BASE, "Rapports")
 RACINE = os.path.dirname(BASE)
@@ -219,6 +219,7 @@ def s_machine():
     s = section("machine", "Marque et carte mère")
     d = "/sys/class/dmi/id/"
     ch = to_int(rd(d + "chassis_type"))
+    RAW["portable"] = CHASSIS.get(ch) == "Ordinateur portable"
     s["kv"] += [
         ["Fabricant", rd(d + "sys_vendor") or "-"],
         ["Modèle", rd(d + "product_name") or "-"],
@@ -263,6 +264,26 @@ def s_cpu():
     return s
 
 
+def astuce(reglage, quoi, faire):
+    """Un réglage qui peut aller mieux. Ce n'est pas un problème : le bilan n'en tient pas compte."""
+    RAW.setdefault("astuces", []).append({"reglage": reglage, "quoi": quoi, "faire": faire})
+
+
+_VITESSES = {"DDR5": (5200, 5600, 6000, 6200, 6400, 6600, 6800, 7000, 7200, 7600, 7800, 8000, 8200, 8400),
+             "DDR4": (2666, 2933, 3000, 3200, 3333, 3466, 3600, 3733, 3800, 4000, 4133, 4266, 4400)}
+
+
+def vitesse_annoncee(genre, ref):
+    """Vitesse écrite dans la référence d'une barrette (6400 Series, F5-6000J…, KF560C36)."""
+    m = re.match(r"KF[45](\d\d)[CS]", ref)
+    if m:
+        return int(m.group(1)) * 100
+    for v in re.findall(r"(?<!\d)\d{4}(?!\d)", ref):
+        if int(v) in _VITESSES.get(genre, ()):
+            return int(v)
+    return None
+
+
 def s_ram():
     s = section("ram", "Mémoire (RAM)")
     mi = {}
@@ -291,6 +312,13 @@ def s_ram():
         vit = d.get("Configured Memory Speed") or d.get("Speed") or "-"
         rows.append([d.get("Locator", "-"), d["Size"], d.get("Type", "-"), vit,
                      d.get("Manufacturer", "-"), d.get("Part Number", "-").strip()])
+    if rows and not RAW.get("portable"):
+        prevues = [vitesse_annoncee(r[2], r[5]) for r in rows]
+        reelles = [to_int(r[3].split()[0]) for r in rows]
+        if all(prevues) and all(reelles) and min(prevues) >= max(reelles) + 200:
+            astuce("RAM à %d MT/s au lieu de %d" % (max(reelles), min(prevues)),
+                   "D'après sa référence, ta RAM peut aller plus vite. Certains jeux y gagnent un peu de fluidité.",
+                   "Dans le BIOS, active EXPO (AMD) ou XMP (Intel). Si le PC devient instable, remets comme avant.")
     if rows:
         s["tables"].append({"titre": "Barrettes installées",
                             "cols": ["Emplacement", "Taille", "Type", "Vitesse", "Marque", "Référence"],
@@ -299,6 +327,20 @@ def s_ram():
     elif not IS_ROOT:
         s["notes"].append("Lance l'appli avec le mot de passe administrateur pour voir les barrettes (marque, vitesse).")
     return s
+
+
+def lire_edid(octets):
+    """(nom de l'écran, fréquence maximale) d'après sa fiche d'identité."""
+    nom, hz = "", None
+    for i in (54, 72, 90, 108):
+        b = octets[i:i + 18]
+        if len(b) < 18 or b[:3] != b"\0\0\0":
+            continue
+        if b[3] == 0xFC:
+            nom = b[5:18].split(b"\n")[0].decode("ascii", "replace").strip()
+        elif b[3] == 0xFD:
+            hz = b[6] + (255 if b[4] & 2 else 0)
+    return nom, hz
 
 
 def s_gpu():
@@ -316,9 +358,15 @@ def s_gpu():
     for c in sorted(glob.glob("/sys/class/drm/card*-*")):
         if rd(c + "/status") == "connected":
             modes = rd(c + "/modes").splitlines()
-            ecr.append([os.path.basename(c).split("-", 1)[1], modes[0] if modes else "-"])
+            try:
+                with open(c + "/edid", "rb") as f:
+                    nom, hz = lire_edid(f.read(128))
+            except OSError:
+                nom, hz = "", None
+            ecr.append([os.path.basename(c).split("-", 1)[1], nom or "-", modes[0] if modes else "-", "%d Hz" % hz if hz else "-"])
     if ecr:
-        s["tables"].append({"titre": "Écrans branchés", "cols": ["Sortie", "Résolution max"], "rows": ecr})
+        s["tables"].append({"titre": "Écrans branchés", "cols": ["Sortie", "Modèle", "Résolution max", "Fréquence max"], "rows": ecr})
+        s["notes"].append("Si ton écran peut monter haut en Hz, vérifie que tu en profites : Paramètres > Écrans > Fréquence.")
     return s
 
 
@@ -360,6 +408,22 @@ def alertes_smart(sm):
     if (nv.get("media_errors") or 0) > 0:
         res.append("%d erreurs de lecture" % nv["media_errors"])
     return res
+
+
+def autres_systemes(sortie):
+    """Partitions de Windows (NTFS ou BitLocker) d'au moins 20 Go : [(nom, taille)]."""
+    trouve = []
+
+    def voir(liste):
+        for d in liste or []:
+            if str(d.get("fstype") or "").lower() in ("ntfs", "bitlocker") and (to_int(d.get("size"), 0) or 0) >= 20 * 1024 ** 3:
+                trouve.append((d.get("name"), to_int(d.get("size"))))
+            voir(d.get("children"))
+    try:
+        voir(json.loads(sortie or "{}").get("blockdevices"))
+    except ValueError:
+        pass
+    return trouve
 
 
 def s_stockage():
@@ -416,6 +480,10 @@ def s_stockage():
         s["notes"].append("La santé des disques (SMART) demande le mot de passe administrateur.")
     elif not have("smartctl"):
         s["notes"].append("Pour la santé des disques, installe smartmontools : sudo apt install smartmontools")
+    autres = autres_systemes(run(["lsblk", "-J", "-b", "-o", "NAME,FSTYPE,SIZE"]))
+    if autres:
+        s["tables"].append({"titre": "Place utilisée par Windows", "cols": ["Partition", "Taille", "C'est quoi ?"], "rows": [
+            [n, taille(t), "Windows ou ses fichiers (double démarrage). C'est normal : ne formate pas cette place."] for n, t in autres]})
     parts = []
     RAW["racine_libre"] = None
     RAW["pleines"] = []
@@ -532,6 +600,23 @@ def s_batterie():
     return s
 
 
+def expliquer_appareil(classe):
+    """(ce que c'est, quoi faire) pour un appareil sans pilote."""
+    c = classe.lower()
+    chercher = "Va dans la page « Réparer les pilotes »."
+    if "network" in c or "wireless" in c:
+        return "Carte Wi-Fi", "Branche un câble réseau, puis va dans la page « Réparer les pilotes »."
+    if "ethernet" in c:
+        return "Carte réseau", chercher
+    if "audio" in c or "multimedia" in c:
+        return "Son (audio)", chercher
+    if "vga" in c or "3d" in c or "display" in c:
+        return "Carte graphique", chercher
+    if "encryption" in c or "communication" in c:
+        return "Pièce de sécurité ou de gestion du PC", "Le plus souvent sans gravité : rien à faire."
+    return "Pièce de la carte mère (chipset)", "Mets Linux à jour, puis redémarre le PC."
+
+
 def s_peripheriques():
     s = section("peripheriques", "Périphériques et pilotes")
     rows, sans = [], []
@@ -541,10 +626,10 @@ def s_peripheriques():
                                                                   "Signal processing", "RAM memory", "Memory controller",
                                                                   "Non-Essential", "Performance counters",
                                                                   "SMBus", "System peripheral")):
-            sans.append([d["classe"], d["nom"], d["modules"] or "-"])
+            sans.append(list(expliquer_appareil(d["classe"])[:1]) + [d["nom"], d["modules"] or "-", expliquer_appareil(d["classe"])[1]])
     RAW["sans_pilote"] = sans if rows else None   # None : lspci absent, on ne sait pas
     if sans:
-        s["tables"].append({"titre": "⚠ Appareils SANS pilote", "cols": ["Type", "Appareil", "Pilotes possibles"],
+        s["tables"].append({"titre": "⚠ Appareils SANS pilote", "cols": ["C'est quoi ?", "Appareil", "Pilotes possibles", "Que faire ?"],
                             "rows": sans})
     s["tables"].append({"titre": "Appareils internes (PCI)", "cols": ["Type", "Appareil", "Pilote"], "rows": rows})
     usb = []
@@ -639,6 +724,7 @@ def demander_scan():
 def lancer_scan():
     global _PCI
     _PCI = None
+    RAW["astuces"] = []
     res = []
     for f in ANALYSES:
         ETAT_SCAN["etape"] = f.__name__[2:]
@@ -684,6 +770,10 @@ def comparer(avant, apres):
     return lignes
 
 
+def id_pc():
+    return hashlib.sha256((rd("/etc/machine-id") or socket.gethostname()).encode()).hexdigest()[:12]
+
+
 def suivre_evolution(jour=None):
     jour = jour or datetime.now().strftime("%Y-%m-%d")
     bat = RAW.get("batteries") or [{}]
@@ -691,8 +781,7 @@ def suivre_evolution(jour=None):
               "usure": RAW.get("usure") or {},
               "sans_pilote": len(RAW["sans_pilote"]) if RAW.get("sans_pilote") is not None else None,
               "services": len(RAW["services_echec"]) if RAW.get("services_echec") is not None else None}
-    ident = hashlib.sha256((rd("/etc/machine-id") or socket.gethostname()).encode()).hexdigest()[:12]
-    f = os.path.join(RAPPORTS, "historique-linux-%s.jsonl" % ident)
+    f = os.path.join(RAPPORTS, "historique-linux-%s.jsonl" % id_pc())
     passe = []
     for ligne in rd(f).splitlines():
         try:
@@ -876,6 +965,25 @@ EXPLICATIONS = {
     "Test du disque système": "La vitesse du disque où Linux est installé.",
     "Test de refroidissement": "La chaleur du processeur en plein effort.",
 }
+# Page qui montre le détail de chaque contrôle
+PAGES = {
+    "Température du processeur": "live",
+    "Température de la carte graphique": "live",
+    "Vitesse des ventilateurs": "live",
+    "Mémoire utilisée": "ram",
+    "Santé des disques (SMART)": "stockage",
+    "Espace libre sur le disque système": "stockage",
+    "Espace libre des autres dossiers": "stockage",
+    "Santé de la batterie": "batterie",
+    "Pilotes": "pilotes",
+    "Erreurs du noyau depuis le démarrage": "peripheriques",
+    "Services du système": "securite",
+    "Mises à jour": "securite",
+    "Pare-feu": "securite",
+    "Test de la carte graphique": "outils",
+    "Test du disque système": "outils",
+    "Test de refroidissement": "outils",
+}
 CONSEILS = {
     "Température du processeur": "Enlève la poussière et dégage les aérations. Ferme les programmes lourds.",
     "Température de la carte graphique": "Dégage les aérations et vérifie que ses ventilateurs tournent.",
@@ -918,8 +1026,10 @@ def checklist():
     items = controles()
     for i in items:
         i["quoi"] = EXPLICATIONS.get(i["label"], "")
+        i["page"] = PAGES.get(i["label"], "")
+        i["quand"] = DATES_TESTS.get(i["label"], "")
         i["conseil"] = CONSEILS.get(i["label"], "") if i["etat"] in ("warn", "bad") else ""
-    return {"items": items, "verdict": verdict(items)}
+    return {"items": items, "verdict": verdict(items), "astuces": RAW.get("astuces", []) if ETAT_SCAN["pret"] else []}
 
 
 def controles():
@@ -1021,6 +1131,46 @@ def controles():
 
 
 # --------------------------------------------------------------------------
+# Résultats des tests : gardés 7 jours sur la clé, un fichier par PC
+# --------------------------------------------------------------------------
+DATES_TESTS = {}
+
+
+def f_tests():
+    return os.path.join(RAPPORTS, "tests-linux-%s.json" % id_pc())
+
+
+def garder_test(label):
+    DATES_TESTS[label] = datetime.now().strftime("%d/%m/%Y %H:%M")
+    d = {"dates": DATES_TESTS, "froid": TEST_FROID["resultat"], "gpu": TEST_GPU["resultat"],
+         "disque": TEST_DISQUE["resultat"], "disque_lignes": TEST_DISQUE["lignes"]}
+    try:
+        os.makedirs(RAPPORTS, exist_ok=True)
+        with open(f_tests(), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        rendre_a_l_utilisateur(f_tests())
+    except OSError:
+        pass   # clé en lecture seule
+
+
+def reprendre_tests():
+    try:
+        d = json.loads(rd(f_tests()) or "{}")
+        for label, cle, test in (("Test de refroidissement", "froid", TEST_FROID), ("Test de la carte graphique", "gpu", TEST_GPU),
+                                 ("Test du disque système", "disque", TEST_DISQUE)):
+            quand = d.get("dates", {}).get(label)
+            r = d.get(cle)
+            if not quand or not r or r.get("etat") not in ("ok", "warn", "bad", "info") or not isinstance(r.get("detail"), str):
+                continue
+            if (datetime.now() - datetime.strptime(quand, "%d/%m/%Y %H:%M")).days < 7:
+                test["resultat"], DATES_TESTS[label] = r, quand
+                if cle == "disque":
+                    test["lignes"] = [x for x in d.get("disque_lignes") or [] if {"label", "etat", "detail"} <= set(x)]
+    except Exception:
+        log_erreur("tests gardés")
+
+
+# --------------------------------------------------------------------------
 # Test de refroidissement
 # --------------------------------------------------------------------------
 TEST_FROID = {"en_cours": False, "reste": 0, "temp": None, "depart": None, "max": None, "message": "", "resultat": None}
@@ -1084,6 +1234,7 @@ def lancer_test_froid(duree=60, pas=1.0):
                                                                     "le capteur est peut-être bloqué."}
             else:
                 TEST_FROID["resultat"] = juger_froid(TEST_FROID["max"], arret)
+                garder_test("Test de refroidissement")
             TEST_FROID["en_cours"] = False
 
     threading.Thread(target=tache, daemon=True).start()
@@ -1170,6 +1321,7 @@ def lancer_test_gpu(duree=60, pas=1.0, attente=20):
         TEST_GPU["message"] = message
         if not message:
             TEST_GPU["resultat"] = juger_gpu(TEST_GPU["max"], arret, effort if mesure else None, duree)
+            garder_test("Test de la carte graphique")
         _GPU["fini"] = True
         TEST_GPU["en_cours"] = False
 
@@ -1264,6 +1416,7 @@ def tester_disque():
         {"label": "Écriture", "etat": "info", "detail": "%d Mo/s" % round(m["ecriture"])},
         {"label": "Petits fichiers", "etat": "info", "detail": ("%.1f Mo/s" % m["petits"]).replace(".", ",")},
         dict(TEST_DISQUE["resultat"], label="Verdict")]
+    garder_test("Test du disque système")
     return {"ok": True}
 
 
@@ -1369,6 +1522,7 @@ def texte_resume(langue="fr"):
     L += ["Carte graphique : " + r[0] for r in tab.get("gpu", {}).get("Cartes graphiques", [])]
     L += ["Disque : %s, %s, %s" % (r[1], r[2], r[3]) for r in tab.get("stockage", {}).get("Disques", [])]
     L += ["- %s : %s" % (i["label"], i["detail"]) for i in c["items"] if i["etat"] in ("warn", "bad")]
+    L += ["- " + a["reglage"] for a in c["astuces"]]
     prives = infos_privees()
     return "\n".join(masquer_prive(T(x), prives) for x in L)
 
@@ -1496,6 +1650,10 @@ def exporter(hist, masquer=False, langue="fr"):
             it["etat"], sym[it["etat"]], e(it["label"]),
             e(it["detail"]) + ("<br><b>%s</b> %s<br><b>%s</b> %s" % (e("C'est quoi ?"), e(it["quoi"]), e("Que faire :"), e(it["conseil"])) if it["conseil"] else ""))
     corps += "</table>"
+    if c["astuces"]:
+        corps += "<h2>%s</h2><table>" % e("Réglages à améliorer (rien de cassé)")
+        corps += "".join("<tr><th>%s</th><td>%s<br><b>%s</b> %s</td></tr>" % (
+            e(a["reglage"]), e(a["quoi"]), e("Que faire ?"), e(a["faire"])) for a in c["astuces"]) + "</table>"
     ev = ETAT_SCAN["evolution"]
     if ev and ev["lignes"]:
         corps += "<h2>%s</h2><table>" % e("Évolution depuis le " + ev["depuis"])
@@ -1726,6 +1884,7 @@ def main():
     for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, signal_recu)
     threading.Thread(target=surveiller_arret, args=(srv,), daemon=True).start()
+    reprendre_tests()
     threading.Thread(target=lancer_scan, daemon=True).start()
     cpu_usage()
     if url_file:

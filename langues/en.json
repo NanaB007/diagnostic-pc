@@ -1,5 +1,13 @@
 {"langue": "English",
 "textes": [
+["Si ton écran peut monter haut en Hz, vérifie que tu en profites : Paramètres > Écrans > Fréquence.", "If your screen can reach a high Hz, check that you are using it: Settings > Displays > Refresh rate."],
+["Place utilisée par Windows", "Space used by Windows"],
+["Windows ou ses fichiers (double démarrage). C'est normal : ne formate pas cette place.", "Windows or its files (dual boot). This is normal: do not format this space."],
+["Branche un câble réseau, puis va dans la page « Réparer les pilotes ».", "Plug in a network cable, then go to the \"Repair drivers\" page."],
+["Pièce de sécurité ou de gestion du PC", "PC security or management part"],
+["Le plus souvent sans gravité : rien à faire.", "Usually harmless: nothing to do."],
+["Mets Linux à jour, puis redémarre le PC.", "Update Linux, then restart the PC."],
+["Voir le détail →", "See details →"],
 ["La chaleur du processeur. Normal sous 80 °C.", "How hot the processor is. Normal under 80 °C."],
 ["La chaleur de la carte graphique. Normal sous 80 °C.", "How hot the graphics card is. Normal under 80 °C."],
 ["Ils évacuent la chaleur. À l'arrêt quand le PC est froid, c'est normal.", "They push heat out. Stopped while the PC is cool is normal."],

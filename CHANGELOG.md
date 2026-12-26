@@ -1,5 +1,16 @@
 # Nouveautés
 
+## Linux 3.3 (26 décembre 2026)
+
+La version Linux rattrape la version Windows.
+
+- Checklist : les problèmes passent en premier, avec la solution et un bouton « Voir le détail ».
+- Réglages à améliorer : RAM plus lente que prévu (EXPO / XMP).
+- Windows à côté (double démarrage) : sa place est reconnue, avec un avertissement avant de formater.
+- Appareils sans pilote : l'appli dit ce que c'est et quoi faire.
+- Écrans : modèle et fréquence maximale.
+- Résultats des tests gardés 7 jours, avec leur date.
+
 ## Windows 10.2 et Linux 3.2 (26 décembre 2026)
 
 Version faite après le premier test sur un vrai PC.

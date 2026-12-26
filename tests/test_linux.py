@@ -95,6 +95,62 @@ class Fonctions(unittest.TestCase):
         labels = set(d.re.findall(r'add\("([^"]+)"', code)) - {"Analyse complète", "Droits administrateur"}
         self.assertEqual(labels - set(d.CONSEILS), set())
         self.assertEqual(labels - set(d.EXPLICATIONS), set())
+        self.assertEqual(labels - set(d.PAGES), set())
+
+    def test_ram_bridee(self):
+        self.assertEqual(d.vitesse_annoncee("DDR5", "6400 Series"), 6400)
+        self.assertEqual(d.vitesse_annoncee("DDR4", "KF432C16BB/8"), 3200)
+        self.assertIsNone(d.vitesse_annoncee("DDR4", "M471A1K43DB1-CWE"))
+        bloc = ("Memory Device\n\tSize: 16 GB\n\tLocator: DIMM 1\n\tType: DDR5\n\tPart Number: 6400 Series\n"
+                "\tConfigured Memory Speed: 4800 MT/s\n")
+        anciens = d.run, d.IS_ROOT, d.RAW.get("portable"), d.RAW.get("astuces")
+        d.run, d.IS_ROOT, d.RAW["astuces"] = lambda *a, **k: bloc, True, []
+        try:
+            d.RAW["portable"] = False
+            d.s_ram()
+            self.assertEqual([a["reglage"] for a in d.RAW["astuces"]], ["RAM à 4800 MT/s au lieu de 6400"])
+            d.RAW["astuces"] = []
+            d.RAW["portable"] = True
+            d.s_ram()
+            self.assertEqual(d.RAW["astuces"], [])
+        finally:
+            d.run, d.IS_ROOT = anciens[:2]
+            d.RAW["portable"] = anciens[2]
+            d.RAW["astuces"] = anciens[3] or []
+
+    def test_ecran(self):
+        b = bytearray(128)
+        b[54:72] = b"\0\0\0\xfc\0GB3272QSU\n   "[:18].ljust(18)
+        b[72:90] = bytes([0, 0, 0, 0xFD, 0, 48, 180]) + bytes(11)
+        self.assertEqual(d.lire_edid(bytes(b)), ("GB3272QSU", 180))
+        self.assertEqual(d.lire_edid(b""), ("", None))
+
+    def test_windows_a_cote(self):
+        j = {"blockdevices": [{"name": "nvme0n1", "size": 10 ** 12, "children": [
+            {"name": "nvme0n1p3", "fstype": "ntfs", "size": 480 * 10 ** 9}, {"name": "nvme0n1p4", "fstype": "ntfs", "size": 10 ** 9},
+            {"name": "nvme0n1p5", "fstype": "ext4", "size": 480 * 10 ** 9}]}]}
+        self.assertEqual(d.autres_systemes(d.json.dumps(j)), [("nvme0n1p3", 480 * 10 ** 9)])
+        self.assertEqual(d.autres_systemes("pas du json"), [])
+
+    def test_resultats_gardes(self):
+        ancien = d.RAPPORTS, d.TEST_FROID["resultat"]
+        with tempfile.TemporaryDirectory() as t:
+            try:
+                d.RAPPORTS, d.TEST_FROID["resultat"] = t, {"etat": "ok", "detail": "Très bon (72 °C au maximum)"}
+                d.garder_test("Test de refroidissement")
+                d.TEST_FROID["resultat"] = None
+                d.reprendre_tests()
+                self.assertEqual(d.TEST_FROID["resultat"]["etat"], "ok")
+                with open(d.f_tests(), encoding="utf-8") as f:
+                    vieux = d.re.sub(r"\d\d/\d\d/\d{4}", "01/01/2020", f.read())
+                with open(d.f_tests(), "w", encoding="utf-8") as f:
+                    f.write(vieux)
+                d.TEST_FROID["resultat"] = None
+                d.reprendre_tests()
+                self.assertIsNone(d.TEST_FROID["resultat"])
+            finally:
+                d.RAPPORTS, d.TEST_FROID["resultat"] = ancien
+                d.DATES_TESTS.clear()
 
     def setUp(self):
         self._pret = d.ETAT_SCAN["pret"]

@@ -188,6 +188,45 @@ Verifier 'etape bloquee : resultats partiels, bilan incomplet' (-not $script:Fon
 $script:Pages = $vraies; $script:Alertes = $vAl
 if ($script:PC) { try { $script:PC.Close() } catch { }; $script:PC = $null; $script:Capt = @() }
 
+# ---- Analyse complete d'un PC qui imite celui du 26/12/2026 : 8 pilotes, RAM a 4800, ecran a 60 Hz, Linux a cote
+function Get-CimInstance {
+    [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Namespace, $Filter)
+    switch ($ClassName) {
+        'Win32_SystemEnclosure' { return [pscustomobject]@{ ChassisTypes = @(3) } }
+        'Win32_PhysicalMemory' { return @(foreach ($n in 'A', 'B') { [pscustomobject]@{ DeviceLocator = 'DIMM 1'; BankLabel = "P0 CHANNEL $n"; Capacity = 16GB; SMBIOSMemoryType = 34; ConfiguredClockSpeed = 4800; Speed = 4800; Manufacturer = 'Patriot'; PartNumber = '6400 Series'; SerialNumber = '1' } }) }
+        'WmiMonitorID' { return [pscustomobject]@{ InstanceName = 'DISPLAY\IVM7A1B\5&1&0&UID1_0'; ManufacturerName = [int[]][char[]]'IVM'; UserFriendlyName = [int[]][char[]]'PL3272Q'; YearOfManufacture = 2025 } }
+        'Win32_PnPEntity' { return @((Pnp 'PCI\VEN_14C3&DEV_0616&CC_028000' $null 'Contrôleur de réseau' 28), (Pnp 'USB\VID_0A12&PID_0001' 'Bluetooth' 'Generic Bluetooth Adapter' 31), (Pnp 'PCI\VEN_1022&CC_030000' 'Display' 'Carte coupée' 22), (Pnp 'PCI\VEN_1022&CC_060000' 'System' 'Pont' 0)) + @(foreach ($n in 1..6) { Pnp "PCI\VEN_1022&DEV_164$n&CC_108000" $null 'Périphérique PCI' 28 }) }
+    }
+    CimCmdlets\Get-CimInstance @PSBoundParameters
+}
+function Get-Partition { $parts }
+function Get-Disk { [pscustomobject]@{ Number = 0; LargestFreeExtent = 1MB } }
+function Confirm-SecureBootUEFI { $false }
+$vraieFreq = ${function:Lire-Frequences}
+function Lire-Frequences { [pscustomobject]@{ Id = 'IVM7A1B'; L = 2560; H = 1440; Hz = 60; HzMax = 180 } }
+$err = ''; try { Scan-Tout } catch { $err = "$($_.Exception.Message) $($_.InvocationInfo.PositionMessage)" }
+$al = @($script:Alertes | Where-Object { $_.Msg -like '*pilote(s)*' })
+Verifier "faux PC : alerte pilotes ($($al.Msg)) $err" ($al.Count -eq 1 -and $al[0].Msg -eq '8 pilote(s) manquant(s) ou en erreur : chipset, Bluetooth, Wi-Fi.' -or $al[0].Msg -eq '8 pilote(s) manquant(s) ou en erreur : chipset, Wi-Fi, Bluetooth.')
+$tp = @($script:Pages[$P_Peri] | Where-Object { $_.Titre -eq 'Pilotes à installer ou à réparer' })[0].Data
+Verifier "faux PC : pilotes regroupes ($(($tp | ForEach-Object { "$($_.Appareil) $($_.Marque) $($_.'Problème')" }) -join ' | '))" ($tp.Count -eq 3 -and $tp[0].Appareil -eq 'Pièce de la carte mère (chipset) × 6' -and $tp[0].Marque -eq 'AMD')
+$as = @(@($script:Pages[$P_Accueil] | Where-Object { $_.Titre -like '💡*' })[0].Data | ForEach-Object { $_.'Réglage' })
+Verifier "faux PC : reglages a ameliorer ($($as -join ' | '))" ($as -contains 'RAM à 4800 MT/s au lieu de 6400' -and $as -contains 'Écran PL3272Q à 60 Hz au lieu de 180')
+$ce = @($script:Pages[$P_Accueil] | Where-Object { $_.Titre -eq 'Ce PC' })[0].Data
+Verifier "faux PC : Linux reconnu ($($ce.'Autre système'))" ($ce.'Autre système' -like 'Linux, sur 480*' -and @($script:Pages[$P_Disk] | Where-Object { $_.Titre -eq 'Place que Windows ne montre pas' }).Count -eq 1)
+$sb = @($script:Pages[$P_Mb] | Where-Object { $_.Titre -eq 'BIOS / UEFI' })[0].Data.'Secure Boot'
+Verifier "faux PC : Secure Boot prudent avec Linux ($sb)" ($sb -like '*Linux*')
+Verifier "faux PC : recherche de pilotes ($(Modele-Pilotes))" ((Modele-Pilotes).Length -gt 3)
+$rs = Texte-Resume
+Verifier 'faux PC : resume complet' ($rs -match '8 pilote' -and $rs -match '4800' -and $rs -match '180')
+foreach ($p in $P_Accueil, $P_Check, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Peri) { $err = ''; try { Afficher-Page $p } catch { $err = $_.Exception.Message }; Verifier "faux PC : page $($p -replace '[^\p{L} &]', '') $err" (-not $err -and $Contenu.Children.Count) }
+if ($env:DIAG_CAPTURES) { $cc = [Threading.Thread]::CurrentThread.CurrentCulture; [Threading.Thread]::CurrentThread.CurrentCulture = 'fr-FR'; Changer-Reglage 'Couleur' 'noir'; $TxtPc.Text = "PC d'exemple"; $Menu.SelectedItem = $P_Peri; Afficher-Page $P_Peri; Statut 'Analyse terminée'; Capturer 'windows-pilotes'; [Threading.Thread]::CurrentThread.CurrentCulture = $cc }
+$script:Langue = 'en'; Charger-Langue; $frF = '[éèêàçùœÉÀ«]|\b(le|la|les|des|du|une|est|pas|sur|pour|avec|dans|et|ou|ton|disque|installe|pilotes?)\b'; $resteF = @()
+foreach ($p in $P_Accueil, $P_Check, $P_Ram, $P_Gpu, $P_Mb, $P_Disk, $P_Peri) { Afficher-Page $p; $resteF += @(Textes $Contenu | Where-Object { $_.Text -match $frF -and $_.Text -notmatch 'Français|PC d.exemple' } | ForEach-Object { $_.Text }) }
+Verifier "faux PC : anglais complet $(($resteF | Select-Object -Unique) -join ' || ')" (-not $resteF.Count)
+$script:Langue = 'fr'; Charger-Langue
+Remove-Item function:Get-CimInstance, function:Get-Partition, function:Get-Disk, function:Confirm-SecureBootUEFI; ${function:Lire-Frequences} = $vraieFreq
+Get-ChildItem $DossRap -Filter 'historique-*.jsonl' | Remove-Item; Scan-Tout
+
 # ---- Conseils, verdict, evolution
 $sans = @([regex]::Matches($code, "Alerte '(?:rouge|orange)' \(?(?:'((?:[^']|'')+)'|""([^""]+))") | ForEach-Object { ($_.Groups[1].Value + $_.Groups[2].Value) -replace '\$\([^)]*\)+|\{0[^}]*\}', 'X' } | Where-Object { -not (Conseil $_) })
 Verifier "un conseil pour chaque alerte $($sans -join ' | ')" (-not $sans.Count)
