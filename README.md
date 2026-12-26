@@ -74,7 +74,7 @@ Beaucoup de PC portables ne transmettent pas la vitesse de leur ventilateur. L'a
 
 ## Tes données restent chez toi
 
-L'analyse, l'historique et les rapports restent sur ton PC ou ta clé. L'appli ne va sur Internet que si tu le demandes.
+L'analyse, l'historique et les rapports restent sur ton PC ou ta clé. L'appli ne va sur Internet qu'avec ton accord.
 
 **Avant de partager un rapport**, choisis la version « à partager », puis **relis-la** : elle cache beaucoup de choses, mais elle peut en oublier. Le rapport complet contient des infos privées, comme les numéros de série.
 
