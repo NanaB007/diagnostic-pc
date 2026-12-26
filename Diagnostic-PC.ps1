@@ -633,7 +633,7 @@ $script:Capt = New-Object System.Collections.ArrayList
 $script:ErreurLHM = ''
 
 # Version testée du module, avec ses empreintes : ce code tourne en administrateur, un fichier modifié est refusé
-$LHM = @{ Version = 'v0.9.6'; Zip = '@@ZIP@@'; Dll = '@@DLL@@' }
+$LHM = @{ Version = 'v0.9.6'; Zip = '086d9f1b5a99e643edc2cfaaac16051685b551e4c5ac0b32a57c58c0e529c001'; Dll = '57dd4b669b9948b461eb6aecf3725c397aa22b7eac68b9e72ebd493076140525' }
 function Empreinte-Dll($dossier) {
     $sha = [Security.Cryptography.SHA256]::Create()
     $l = foreach ($f in [IO.Directory]::GetFiles($dossier, '*.dll') | Sort-Object { [IO.Path]::GetFileName($_).ToLowerInvariant() }) {
@@ -886,7 +886,7 @@ function Capteurs($type) {
     $l
 }
 
-function Plus-Haut($l) { if (@($l).Count) { ($l | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum } else { $null } }
+function Plus-Haut($l) { $l = @($l | Where-Object { $_ }); if ($l.Count) { ($l | ForEach-Object { [double]$_.S.Value } | Measure-Object -Maximum).Maximum } else { $null } }
 # Toujours le point le plus chaud. « Distance to TjMax » n'est pas une température, la moyenne cache un cœur brûlant,
 # et « Tctl » seul est décalé de 10 à 27 °C sur certains Ryzen (quand « Tdie » existe, c'est lui le vrai).
 function Temp-Cpu {
@@ -2012,9 +2012,9 @@ function Exporter-Html([switch]$Partage) {
     $f = $null; $erreurs = @()
     foreach ($dossier in $DossRap, [Environment]::GetFolderPath('Desktop'), $env:TEMP) {
         if (-not $dossier) { continue }
-        $essai = Join-Path $dossier $nomFichier
+        $essai = [IO.Path]::Combine($dossier, $nomFichier)   # Join-Path échoue si la clé a été débranchée
         try { [System.IO.File]::WriteAllText($essai, $html, (New-Object System.Text.UTF8Encoding($true))); $f = $essai; break }
-        catch { $erreurs += $_.Exception.Message; Remove-Item -LiteralPath $essai -Force }
+        catch { $erreurs += $_.Exception.Message; try { [IO.File]::Delete($essai) } catch { } }
     }
     if (-not $f) {
         Statut 'Le rapport n''a pas pu être enregistré.'

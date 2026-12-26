@@ -18,7 +18,7 @@
 - **Tester** : le processeur et la carte graphique en plein effort, la vitesse du disque, et la connexion entre le PC, la box et internet.
 - **Connaître le PC** : processeur, mémoire, carte graphique, disques, batterie, réseau.
 - **Surveiller en direct** : températures, ventilateurs et charge, avec une courbe.
-- **Demander de l'aide** : un résumé à coller sur Discord, ou un rapport complet, avec une version sans infos privées.
+- **Demander de l'aide** : un résumé à coller sur Discord, ou un rapport complet, avec une version qui cache les infos privées.
 
 ![La checklist de la version Linux](images/checklist-linux.png)
 
@@ -46,7 +46,7 @@ Modes d'emploi complets : [Windows](LISEZ-MOI.txt) · [Linux](linux/LISEZ-MOI-LI
 |---|:---:|:---:|
 | Analyse complète et checklist | ✔ | ✔ |
 | Températures et ventilateurs en direct | ✔ (module à installer) | ✔ |
-| Régler la vitesse des ventilateurs | ✔ (surtout PC fixes) | non |
+| Régler la vitesse des ventilateurs (30 % minimum) | ✔ (surtout PC fixes) | non |
 | Test du processeur (arrêt à 95 °C) | ✔ | ✔ |
 | Test de la carte graphique (arrêt à 88 °C) | ✔ | ✔ si sa température est lisible |
 | Test de vitesse du disque | ✔ | ✔ |
@@ -65,11 +65,12 @@ Beaucoup de PC portables ne transmettent pas la vitesse de leur ventilateur. L'a
 - **Test de connexion** : seulement si tu cliques, l'appli envoie quelques pings à ta box et à 1.1.1.1, et cherche l'adresse de wikipedia.org.
 - **Pourquoi les droits administrateur ?** Pour lire la santé des disques, les capteurs et l'état du système.
 - **Windows** : pour les capteurs, l'appli propose de télécharger [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) et le pilote [PawnIO](https://pawnio.eu/), toujours avec ton accord.
-- **Avant de partager un rapport**, choisis la version « à partager », puis relis-la. Le rapport complet contient des infos privées, comme les numéros de série.
+- **Le module de capteurs est vérifié** : une seule version est acceptée, et un fichier modifié est refusé.
+- **Avant de partager un rapport**, choisis la version « à partager », puis **relis-la** : elle cache beaucoup de choses, mais elle peut en oublier. Le rapport complet contient des infos privées, comme les numéros de série.
 
 ## Aider le projet
 
-Un bug, une idée, un PC mal reconnu ? [Ouvre une issue](https://github.com/NanaB007/diagnostic-pc/issues) avec le modèle du PC et un rapport « à partager ». Les corrections de code sont aussi les bienvenues.
+Un bug, une idée, un PC mal reconnu ? [Ouvre une issue](https://github.com/NanaB007/diagnostic-pc/issues) avec le modèle du PC et le **résumé à copier**. Une issue est publique : n'y mets un rapport « à partager » qu'après l'avoir relu. Les corrections de code sont aussi les bienvenues.
 
 **Ajouter une langue :** les textes traduits sont dans [`langues/en.json`](langues/en.json). C'est le bon point de départ pour une nouvelle langue.
 
@@ -81,7 +82,7 @@ Lancer les tests : `python3 -m unittest discover -s tests` sous Linux, `powershe
 
 - Hardware details, live temperatures and fan speeds, disk health, battery wear, and plain advice for each problem.
 - Processor test (stops at 95 °C), graphics card test (stops at 88 °C), disk speed test, connection test, and history between scans.
-- HTML report, with a version that hides serial numbers, network addresses and the PC name.
+- HTML report, with a version that hides serial numbers, network addresses and the PC name. Read it again before you share it.
 - Your data stays on your PC. The optional connection test only pings your router and 1.1.1.1 and looks up wikipedia.org.
 
 **Windows 10/11:** [download the ZIP](https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip), extract it and run `LANCER-DIAGNOSTIC.bat`.

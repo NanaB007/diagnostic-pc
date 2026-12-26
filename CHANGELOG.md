@@ -1,5 +1,31 @@
 # Nouveautés
 
+## Windows 10.1 et Linux 3.1 (26 décembre 2026)
+
+Version de sécurité et de fiabilité, après une relecture critique complète du code.
+
+### Sécurité
+- Corrigé : sur les PC Intel, l'arrêt automatique suivait la température **moyenne** des cœurs. Il suit maintenant le point le plus chaud.
+- Corrigé : avec deux cartes graphiques, l'appli pouvait surveiller la mauvaise.
+- Corrigé : un seul capteur en panne coupait la sécurité des ventilateurs.
+- Réglage des ventilateurs : minimum 30 %, retour en automatique à la mise en veille, si une température n'est plus lue ou si elle reste bloquée. Après un plantage, l'appli demande de redémarrer le PC.
+- Module de capteurs : version fixe, et refusée si le fichier a été modifié.
+- Linux : fermer le terminal n'interrompt plus l'installation d'un pilote.
+
+### Bilan plus honnête
+- « Bon état » ne s'affiche plus si l'analyse a échoué ou si un contrôle important n'a pas pu être fait : c'est « Analyse incomplète ».
+- Le bilan et la checklist disent maintenant la même chose. Antivirus désactivé et pare-feu désactivé sont signalés.
+- L'alerte de panne dit **quel** disque est touché.
+- Moins de fausses alertes : point chaud de la carte graphique, appareils désactivés exprès, petite baisse d'espace libre.
+- Les tests sont « non valables » si le processeur n'a pas travaillé ou si le capteur est bloqué.
+
+### Le reste
+- Rapport à partager : cache aussi les adresses IPv6, les dossiers personnels, les appareils Bluetooth et le nom des disques.
+- Si la clé est pleine, protégée ou débranchée, le rapport est enregistré ailleurs, ou l'erreur s'affiche.
+- Windows : l'installation des capteurs se fait en arrière-plan, et une analyse bloquée peut être passée.
+- Lanceur Windows : message clair si le ZIP n'est pas extrait, et marche avec une apostrophe dans le dossier.
+- Le bouton choisi au clavier est bien visible.
+
 ## Windows 10.0 et Linux 3.0 (26 décembre 2026)
 
 - **Anglais** : l'appli, les rapports et le résumé existent en français et en anglais. La langue suit celle du PC, ou se choisit dans les réglages.

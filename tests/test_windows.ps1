@@ -69,6 +69,9 @@ Verifier 'AMD : Tctl/Tdie' ((Temp-Cpu) -eq 81)
 $script:Capt = @((Faux 'GpuAmd' 'GPU Core' 45), (Faux 'GpuNvidia' 'GPU Core' 97))
 Verifier 'deux cartes graphiques : la plus chaude' ((Temp-Gpu) -eq 97)
 $script:Capt = @((Faux 'GpuNvidia' 'GPU Core' 68), (Faux 'GpuNvidia' 'GPU Hot Spot' 84), (Faux 'GpuNvidia' 'GPU Memory Junction' 92))
+$script:Capt = @((Faux 'Cpu' 'CPU Package' 50)); $sansGpu = (Temp-Gpu); $sansPoint = (Temp-GpuPoint)
+Verifier 'pas de carte graphique : pas de fausse valeur' ($null -eq $sansGpu -and $null -eq $sansPoint)
+$script:Capt = @((Faux 'GpuNvidia' 'GPU Core' 68), (Faux 'GpuNvidia' 'GPU Hot Spot' 84), (Faux 'GpuNvidia' 'GPU Memory Junction' 92))
 Verifier 'point chaud a part' ((Temp-Gpu) -eq 68 -and (Temp-GpuPoint) -eq 92)
 
 # ---- Securite des ventilateurs
