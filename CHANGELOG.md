@@ -20,6 +20,7 @@ Version de sécurité et de fiabilité, après une relecture critique complète 
 - Les tests sont « non valables » si le processeur n'a pas travaillé ou si le capteur est bloqué.
 
 ### Le reste
+- Corrigé (Windows) : la courbe en direct sautait de 0 à 100 au lieu de suivre les températures.
 - Rapport à partager : cache aussi les adresses IPv6, les dossiers personnels, les appareils Bluetooth et le nom des disques.
 - Si la clé est pleine, protégée ou débranchée, le rapport est enregistré ailleurs, ou l'erreur s'affiche.
 - Windows : l'installation des capteurs se fait en arrière-plan, et une analyse bloquée peut être passée.

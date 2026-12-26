@@ -12,6 +12,7 @@ $code = $code -replace '\[void\]\$win\.ShowDialog\(\)', '' -replace '(?m)^    St
 $copie = Join-Path $tmp 'Diagnostic-PC.ps1'
 [IO.File]::WriteAllText($copie, $code, (New-Object Text.UTF8Encoding($true)))
 Copy-Item (Join-Path $PSScriptRoot '..\langues'), (Join-Path $PSScriptRoot '..\outils') $tmp -Recurse
+if ($env:DIAG_CAPTURES) { New-Item -ItemType Directory (Join-Path $tmp 'Rapports') | Out-Null; [IO.File]::WriteAllText((Join-Path $tmp 'Rapports\reglages.json'), '{"Theme":"sombre","Couleur":"noir","Langue":"fr"}') }   # images en francais
 . $copie
 $ErrorActionPreference = 'SilentlyContinue'   # comme dans l'appli : une info absente n'arrete rien
 $script:Langue = 'fr'; Charger-Langue
@@ -176,13 +177,13 @@ $m1 = '{"Batterie":90,"Libre":40,"Usure":[{"Nom":"SSD A","Val":3}],"Plantages":0
 $m2 = '{"Batterie":85,"Libre":40,"Usure":[{"Nom":"SSD A","Val":4}],"Plantages":0,"Alertes":0}' | ConvertFrom-Json
 $cmp = @(Comparer-Mesures $m1 $m2)
 Verifier 'evolution calculee' ($cmp.Count -eq 5 -and $cmp[0].'Évolution' -eq (Warn '-5 %') -and $cmp[4].'Évolution' -eq (OK '-1'))
-$hist = Get-ChildItem $DossRap -Filter 'historique-*.jsonl' | Select-Object -First 1
-$vieux = [IO.File]::ReadAllText($hist.FullName) -replace '"Jour":"[^"]+"', '"Jour":"2026-01-02"'
-[IO.File]::WriteAllText($hist.FullName, $vieux)
+$fichierHist = Get-ChildItem $DossRap -Filter 'historique-*.jsonl' | Select-Object -First 1
+$vieux = [IO.File]::ReadAllText($fichierHist.FullName) -replace '"Jour":"[^"]+"', '"Jour":"2026-01-02"'
+[IO.File]::WriteAllText($fichierHist.FullName, $vieux)
 Scan-Tout
 Verifier 'evolution affichee' (@($script:Pages[$P_Accueil] | Where-Object { $_.Titre -like '*depuis le 02/01/2026' }).Count -eq 1)
 Scan-Tout
-Verifier 'une mesure par jour' ([IO.File]::ReadAllLines($hist.FullName).Count -eq 2)
+Verifier 'une mesure par jour' ([IO.File]::ReadAllLines($fichierHist.FullName).Count -eq 2)
 
 # ---- Test de refroidissement (fausse temperature)
 $script:fausse = 50.0
@@ -232,6 +233,13 @@ Verifier 'GPU : arret a 88' (-not $script:TestGpu -and (Verdict-Gpu) -like '✖*
 Retirer-Alerte 'Carte graphique * chaude*'; $script:tg = 55.0
 Verifier 'test de connexion' (@($script:Pages[$P_Outils] | Where-Object { $_.Titre -like '*connexion' }).Count -eq 1)
 
+# ---- Courbe : PowerShell 5.1 arrondissait chaque point a 0 ou 100 %
+$script:Hist.Clear(); foreach ($i in 0..20) { [void]$script:Hist.Add(@{ Cpu = 40 + $i; Gpu = 50; Load = 30; Fan = 900 }) }
+$script:Canvas = New-Object Windows.Controls.Canvas; $script:Canvas.Width = 860; $script:Canvas.Height = 180; Dessiner-Courbe
+$hauteurs = @($script:Canvas.Children | Where-Object { $_ -is [Windows.Shapes.Polyline] } | ForEach-Object { $_.Points } | ForEach-Object { [math]::Round($_.Y, 1) } | Select-Object -Unique)
+Verifier "la courbe suit les valeurs ($($hauteurs.Count) hauteurs)" ($hauteurs.Count -gt 15)
+$script:Canvas = $null; $script:Hist.Clear()
+
 # ---- Resume et themes
 $res = Texte-Resume
 Verifier 'resume sans nom du PC' ($res -match 'Processeur' -and $res.IndexOf($env:COMPUTERNAME, [StringComparison]::OrdinalIgnoreCase) -lt 0)
@@ -239,7 +247,7 @@ function Capturer($nom) {
     if (-not $env:DIAG_CAPTURES) { return }
     $racineUI = $win.FindName('Racine'); $taille = New-Object Windows.Size 1250, 860
     foreach ($i in 1, 2) { $racineUI.Measure($taille); $racineUI.Arrange((New-Object Windows.Rect $taille)); $racineUI.UpdateLayout(); $win.Dispatcher.Invoke([action] {}, [Windows.Threading.DispatcherPriority]::ApplicationIdle) }
-    $img = New-Object Windows.Media.Imaging.RenderTargetBitmap 1250, 860, 96, 96, ([Windows.Media.PixelFormats]::Pbgra32)
+    $img = New-Object Windows.Media.Imaging.RenderTargetBitmap 2500, 1720, 192, 192, ([Windows.Media.PixelFormats]::Pbgra32)
     $img.Render($racineUI)
     $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($img))
     $flux = [IO.File]::Create((Join-Path $env:DIAG_CAPTURES "$nom.png")); $enc.Save($flux); $flux.Close()
@@ -254,14 +262,46 @@ foreach ($th in 'sombre', 'clair') {
         Verifier "theme $th, $($duo[1])" (-not $vides.Count)
     }
 }
-# Image de la page d'accueil du projet, avec des donnees d'exemple
+# Images de la page d'accueil du projet, avec un PC d'exemple
 if ($env:DIAG_CAPTURES) {
     Changer-Reglage 'Theme' 'sombre'; Changer-Reglage 'Couleur' 'noir'
+    [Threading.Thread]::CurrentThread.CurrentCulture = 'fr-FR'; $script:MsgSecurite = ''
+    function Exemple($nom, $type, $capteurs) {
+        $l = foreach ($cap in $capteurs) {
+            $p = @{ Name = $cap[1]; SensorType = $cap[0]; Value = [double]$cap[2]; Min = [double]$cap[3]; Max = [double]$cap[4]; Identifier = "/$type/$($cap[0])/$($cap[1])"; Control = $null }
+            if ($cap[0] -eq 'Control') { $p.Control = [pscustomobject]@{ MinSoftwareValue = 0; MaxSoftwareValue = 100; ControlMode = 'Default'; SoftwareValue = 0 } }
+            [pscustomobject]$p
+        }
+        $h = New-Object psobject -Property @{ Name = $nom; HardwareType = $type; SubHardware = @(); Sensors = @($l) }
+        $h | Add-Member ScriptMethod Update { }; $h
+    }
+    $script:PC = [pscustomobject]@{ Hardware = @(
+        (Exemple 'Processeur' 'Cpu' @(@('Temperature', 'CPU Package', 58, 34, 71), @('Load', 'CPU Total', 27, 2, 88))),
+        (Exemple 'Carte graphique' 'GpuNvidia' @(@('Temperature', 'GPU Core', 54, 36, 67), @('Fan', 'GPU Fan', 1240, 0, 1580))),
+        (Exemple 'Carte mère' 'SuperIO' @(@('Fan', 'CPU Fan', 1180, 720, 1490), @('Fan', 'Boîtier avant', 860, 610, 1050), @('Fan', 'Boîtier arrière', 790, 580, 990), @('Control', 'CPU Fan', 52, 30, 78), @('Control', 'Boîtier avant', 45, 30, 60)))
+    ) }
+    [void](Lire-Capteurs); $script:fausse = 58.0; $script:tg = 54.0; $script:Portable = $false
+    $script:Hist.Clear()
+    foreach ($i in 0..199) {
+        $ch = 26 + 13 * [math]::Sin($i / 17) + 7 * [math]::Sin($i / 5.3); if ($i -gt 90 -and $i -lt 140) { $ch += 42 * [math]::Sin(($i - 90) / 50 * [math]::PI) }
+        [void]$script:Hist.Add(@{ Load = $ch; Cpu = 46 + 0.32 * $ch + 3 * [math]::Sin($i / 29); Gpu = 48 + 6 * [math]::Sin($i / 41); Fan = 900 + 9 * $ch })
+    }
+    $TxtPc.Text = "PC d'exemple"
     $script:Alertes.Clear(); Alerte 'orange' 'Le lecteur C: est plein à 91 %.'
     $script:Pages[$P_Accueil].Clear()
-    TabB $P_Accueil '📈 Évolution depuis le 12/11/2026' (Comparer-Mesures $m1 $m2)
-    $Menu.SelectedItem = $P_Accueil; Afficher-Page $P_Accueil; Statut 'Analyse terminée'
-    Capturer 'windows'
+    TabB $P_Accueil '📈 Évolution depuis le 12/11/2026' (Comparer-Mesures ('{"Batterie":91,"Libre":17,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":2,"Alertes":2}' | ConvertFrom-Json) ('{"Batterie":90,"Libre":9,"Usure":[{"Nom":"SSD","Val":3}],"Plantages":0,"Alertes":1}' | ConvertFrom-Json))
+    $script:Pages[$P_Check].Clear()
+    TabB $P_Check 'Contrôles automatiques' @(
+        (Ligne-Etat 'Windows activé' 'OK' 'Oui'), (Ligne-Etat 'Antivirus' 'OK' 'Windows Defender'), (Ligne-Etat 'Pare-feu' 'OK' '3/3 profils actifs'),
+        (Ligne-Etat 'Santé des disques' 'OK' 'Bonne sur tous les disques'), (Ligne-Etat 'Prédiction de panne (SMART)' 'OK' 'Aucune panne annoncée'),
+        (Ligne-Etat 'Mémoire RAM' 'OK' '41 % utilisée'), (Ligne-Etat 'Espace libre (Windows)' 'Warn' '9 % libre sur C:'), (Ligne-Etat 'Pilotes' 'OK' 'Aucun problème'),
+        (Ligne-Etat 'Plantages (30 jours)' 'OK' '0 relevé(s)'), (Ligne-Etat 'Mises à jour Windows' 'OK' 'Dernière le 15/12/2026'), (Ligne-Etat 'Wi-Fi / réseau' 'OK' 'Connecté à internet'))
+    $gardes = $script:Pages[$P_Outils]; $script:Pages[$P_Outils] = New-Object System.Collections.ArrayList
+    Verifier 'la courbe a ses donnees' ($script:Hist.Count -eq 200)
+    foreach ($duo in @($P_Accueil, 'windows'), @($P_Live, 'windows-ventilos'), @($P_Check, 'windows-checklist'), @($P_Outils, 'windows-outils')) {
+        $Menu.SelectedItem = $duo[0]; Afficher-Page $duo[0]; Statut 'Analyse terminée'; Capturer $duo[1]
+    }
+    $script:Pages[$P_Outils] = $gardes; $script:PC = $null; $script:Capt = @(); $script:Hist.Clear(); [Threading.Thread]::CurrentThread.CurrentCulture = 'en-US'
     Changer-Reglage 'Couleur' 'violet'
 }
 Verifier 'reglages enregistres' (([IO.File]::ReadAllText($FichierReglages) | ConvertFrom-Json).Couleur -eq 'violet')

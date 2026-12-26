@@ -1227,7 +1227,7 @@ function Maj-Tuile($cle, $valTxt, $sub, $pct, $coul) {
 
 function Ligne-Capteur($parent, $x, [switch]$AvecBarre) {
     $g = New-Object Windows.Controls.Grid
-    foreach ($w in '2*', '230', '110', '150') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; $g.ColumnDefinitions.Add($cd) }
+    foreach ($w in '2*', '230', '110', '200') { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = $w; $g.ColumnDefinitions.Add($cd) }
     $g.Margin = '0,4'
     $n = TB "$($x.S.Name)" 13.5 $C.txt
     $h = TB "   $($x.Hw)" 11.5 $C.doux; $h.VerticalAlignment = 'Center'
@@ -1321,7 +1321,7 @@ function Dessiner-Courbe {
             $v = $script:Hist[$i][$s.K]
             if ($null -eq $v) { continue }
             $x = $i / ($n - 1) * $W
-            $y = $H - ([math]::Min(1, [double]$v / $s.Max)) * $H
+            $y = $H - ([math]::Min(1.0, [double]$v / $s.Max)) * $H
             [void]$pl.Points.Add((New-Object Windows.Point -ArgumentList $x, $y))
         }
         [void]$cv.Children.Add($pl)
@@ -1825,7 +1825,7 @@ function Page-Live {
     }
     [void]$cg.Children.Add($leg)
     $script:Canvas = New-Object Windows.Controls.Canvas
-    $script:Canvas.Width = 860; $script:Canvas.Height = 180; $script:Canvas.Background = $C.fondBarre
+    $script:Canvas.Width = 860; $script:Canvas.Height = 180; $script:Canvas.Background = $C.fond
     [void]$cg.Children.Add($script:Canvas)
     if (-not (@(Capteurs 'Fan').Count)) {
         [void]$cg.Children.Add((TB 'Pas de vitesse de ventilateur transmise par ce PC : la courbe ne montre que les températures et la charge.' 12.5 $C.orange))
