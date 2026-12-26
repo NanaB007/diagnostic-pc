@@ -195,7 +195,7 @@ function Get-CimInstance {
         'Win32_SystemEnclosure' { return [pscustomobject]@{ ChassisTypes = @(3) } }
         'Win32_PhysicalMemory' { return @(foreach ($n in 'A', 'B') { [pscustomobject]@{ DeviceLocator = 'DIMM 1'; BankLabel = "P0 CHANNEL $n"; Capacity = 16GB; SMBIOSMemoryType = 34; ConfiguredClockSpeed = 4800; Speed = 4800; Manufacturer = 'Patriot'; PartNumber = '6400 Series'; SerialNumber = '1' } }) }
         'WmiMonitorID' { return [pscustomobject]@{ InstanceName = 'DISPLAY\IVM7A1B\5&1&0&UID1_0'; ManufacturerName = [int[]][char[]]'IVM'; UserFriendlyName = [int[]][char[]]'PL3272Q'; YearOfManufacture = 2025 } }
-        'Win32_PnPEntity' { return @((Pnp 'PCI\VEN_14C3&DEV_0616&CC_028000' $null 'Contrôleur de réseau' 28), (Pnp 'USB\VID_0A12&PID_0001' 'Bluetooth' 'Generic Bluetooth Adapter' 31), (Pnp 'PCI\VEN_1022&CC_030000' 'Display' 'Carte coupée' 22), (Pnp 'PCI\VEN_1022&CC_060000' 'System' 'Pont' 0)) + @(foreach ($n in 1..6) { Pnp "PCI\VEN_1022&DEV_164$n&CC_108000" $null 'Périphérique PCI' 28 }) }
+        'Win32_PnPEntity' { return @((Pnp 'PCI\VEN_14C3&DEV_0616&CC_028000' $null 'Contrôleur de réseau' 28), (Pnp 'USB\VID_0A12&PID_0001' 'Bluetooth' 'Generic Bluetooth Adapter' 31), (Pnp 'PCI\VEN_1022&CC_030000' 'Display' 'Test Display' 22), (Pnp 'PCI\VEN_1022&CC_060000' 'System' 'Pont' 0)) + @(foreach ($n in 1..6) { Pnp "PCI\VEN_1022&DEV_164$n&CC_108000" $null 'Périphérique PCI' 28 }) }
     }
     CimCmdlets\Get-CimInstance @PSBoundParameters
 }
