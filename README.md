@@ -1,28 +1,29 @@
-# Diagnostic PC
+<p align="center"><img src="images/banniere.png" alt="Diagnostic PC : la santé de ton PC, vérifiée depuis une clé USB. Windows et Linux, gratuit, sans compte."></p>
 
-**Vérifie la santé d'un PC depuis une clé USB, sous Windows ou Linux.** Gratuit, en français et en anglais, sans compte.
+<p align="center">
+  <a href="https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger-ZIP-white?style=for-the-badge&labelColor=09090b" alt="Télécharger le ZIP"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Nouveaut%C3%A9s-10.1-white?style=for-the-badge&labelColor=09090b" alt="Nouveautés de la version 10.1"></a>
+  <a href="#english"><img src="https://img.shields.io/badge/English-guide-white?style=for-the-badge&labelColor=09090b" alt="English guide"></a>
+</p>
 
-[![Tests](https://github.com/NanaB007/diagnostic-pc/actions/workflows/tests.yml/badge.svg)](https://github.com/NanaB007/diagnostic-pc/actions/workflows/tests.yml)
-[![Licence MIT](https://img.shields.io/badge/licence-MIT-black)](LICENSE)
+<p align="center">
+  <a href="https://github.com/NanaB007/diagnostic-pc/actions/workflows/tests.yml"><img src="https://github.com/NanaB007/diagnostic-pc/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-black" alt="Licence MIT"></a>
+</p>
 
-[Télécharger](https://github.com/NanaB007/diagnostic-pc/archive/refs/heads/main.zip) · [Nouveautés](CHANGELOG.md) · [Signaler un problème](https://github.com/NanaB007/diagnostic-pc/issues) · [English](#english)
+Ton PC chauffe, rame ou plante ? Lance l'appli : elle te dit **ce qui ne va pas** et **quoi faire**, en français ou en anglais.
 
-![La vue d'ensemble de la version Windows](images/windows.png)
+![La vue d'ensemble expliquée : 1. les chiffres en direct, 2. le bilan en une phrase, 3. quoi faire, 4. avant et maintenant, 5. demander de l'aide](images/guide.png)
 
-*Version Windows, avec des données d'exemple.*
+## En images
 
-## À quoi ça sert
+| Températures et ventilateurs en direct | La checklist |
+|:---:|:---:|
+| <img src="images/windows-ventilos.png" alt="Page Ventilos et températures, avec la courbe en direct"> | <img src="images/windows-checklist.png" alt="Page Checklist, chaque contrôle avec son résultat"> |
+| **Les tests** : processeur, carte graphique, disque, connexion | **La version Linux** |
+| <img src="images/windows-outils.png" alt="Page Outils et réglages, avec les tests"> | <img src="images/linux.png" alt="Version Linux, page En direct"> |
 
-- **Trouver ce qui ne va pas** : un bilan clair, et **quoi faire** pour chaque problème.
-- **Suivre l'évolution** : batterie, disques et espace libre, comparés à la dernière fois.
-- **Tester** : le processeur et la carte graphique en plein effort, la vitesse du disque, et la connexion entre le PC, la box et internet.
-- **Connaître le PC** : processeur, mémoire, carte graphique, disques, batterie, réseau.
-- **Surveiller en direct** : températures, ventilateurs et charge, avec une courbe.
-- **Demander de l'aide** : un résumé à coller sur Discord, ou un rapport complet, avec une version qui cache les infos privées.
-
-![La checklist de la version Linux](images/checklist-linux.png)
-
-*Version Linux, avec des données d'exemple.*
+*Vraies captures de l'appli, avec un PC d'exemple.*
 
 ## Lancer l'appli
 
@@ -40,7 +41,8 @@
 
 Modes d'emploi complets : [Windows](LISEZ-MOI.txt) · [Linux](linux/LISEZ-MOI-LINUX.txt)
 
-## Windows ou Linux : les différences
+<details>
+<summary><b>Windows ou Linux : les différences</b></summary>
 
 | | Windows | Linux |
 |---|:---:|:---:|
@@ -58,6 +60,8 @@ Modes d'emploi complets : [Windows](LISEZ-MOI.txt) · [Linux](linux/LISEZ-MOI-LI
 | Rapport à partager | ✔ | ✔ |
 
 Beaucoup de PC portables ne transmettent pas la vitesse de leur ventilateur. L'appli te le dit quand c'est le cas.
+
+</details>
 
 ## Sécurité et vie privée
 
